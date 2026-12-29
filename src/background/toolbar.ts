@@ -11,7 +11,7 @@ const READY_ICON = Object.fromEntries(
 )
 /** How much of the icon shows while no vault is paired or unlocked. */
 const LOCKED_OPACITY = 0.4
-const BADGE_COLOR = "#ff642c"
+const BADGE_COLOR = "#f9a07b"
 const BADGE_TEXT_COLOR = "#17181b"
 /** Tab events come in bursts, such as an activation followed by a load. */
 const REFRESH_DELAY_MS = 150
