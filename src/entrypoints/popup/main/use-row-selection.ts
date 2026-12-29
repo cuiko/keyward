@@ -1,6 +1,6 @@
 import { type MouseEvent, useEffect, useMemo, useState } from "react"
+import { hasOpenPopupLayer } from "@/components/keyward/open-layer"
 import type { ItemGrouping } from "@/lib/providers/types"
-import { hasOpenPopupLayer } from "../open-layer"
 import type { ListRow } from "./item-list"
 
 export type EntryRow = Extract<ListRow, { type: "login" | "note" }>

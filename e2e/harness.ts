@@ -200,6 +200,42 @@ export interface ExtensionHarness {
   close: () => Promise<void>
 }
 
+/** Stop only Keyward's worker in the disposable profile. Chrome can reuse its CDP
+ * target ID, so verify a fresh execution context after the page wakes the worker. */
+export async function restartWorker(
+  extension: ExtensionHarness,
+  page: Page,
+  worker: Worker,
+) {
+  const session = await extension.context.newCDPSession(page)
+  const previous = await worker.evaluate(() => {
+    performance.mark("before-restart")
+    return performance.timeOrigin
+  })
+  try {
+    const running = (await session.send("Target.getTargets")).targetInfos.find(
+      (each) => each.type === "service_worker" && each.url === worker.url(),
+    )
+    if (!running) throw new Error("Keyward worker not running")
+    await session.send("Target.closeTarget", { targetId: running.targetId })
+  } finally {
+    await session.detach()
+  }
+
+  await page.reload({ waitUntil: "networkidle" })
+  const current = extension.context
+    .serviceWorkers()
+    .find((each) => each.url() === worker.url())
+  if (!current) throw new Error("Keyward worker did not wake")
+  const fresh = await current.evaluate(() => ({
+    started: performance.timeOrigin,
+    marks: performance.getEntriesByName("before-restart").length,
+  }))
+  if (fresh.started <= previous || fresh.marks !== 0)
+    throw new Error("The previous worker is still running")
+  return current
+}
+
 export interface ChromeStorageGlobal {
   chrome: {
     storage: {

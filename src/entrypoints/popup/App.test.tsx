@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing/fake-browser"
 import { VAULTS_CHANGED_KEY, type VaultView } from "@/background/api"
+import { isRecord } from "@/lib/guards"
 import { t } from "@/lib/i18n"
 import { announceVaultLock } from "@/lib/popup-session"
 import { App } from "./App"
@@ -56,7 +57,8 @@ describe("coming back to the list from an item", () => {
     background.answer = (type, payload) => {
       switch (type) {
         case "popup.state":
-          if (vault.unread && !payload) return new Promise(() => {})
+          if (vault.unread && (!isRecord(payload) || !payload.statusOnly))
+            return new Promise(() => {})
           return {
             page: { url: "https://example.com", host: "example.com" },
             vaults: [vault.current],

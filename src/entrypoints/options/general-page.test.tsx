@@ -8,7 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing/fake-browser"
 import {
   defaultGeneratorOptions,
@@ -26,6 +26,9 @@ vi.mock("@/background/api", async (importOriginal) => ({
 
 beforeEach(() => {
   fakeBrowser.reset()
+  vi.spyOn(fakeBrowser.sidePanel, "getPanelBehavior").mockImplementation(
+    async () => ({ openPanelOnActionClick: false }),
+  )
 })
 afterEach(() => {
   cleanup()
@@ -63,3 +66,33 @@ it("keeps a newer password profile when the initial read finishes late", async (
   await act(async () => old.resolve({ length: 128 }))
   expect(result.current).toEqual({ ...defaultGeneratorOptions, length: 31 })
 })
+
+it.each(["missing", "partial", "rejected"])(
+  "omits the side panel choice when browser support is %s",
+  async (support) => {
+    await updateSettings({ takeOverSaving: false })
+    if (support === "rejected") {
+      vi.spyOn(fakeBrowser.sidePanel, "getPanelBehavior").mockImplementation(
+        async () => {
+          throw new Error("Unavailable")
+        },
+      )
+    } else {
+      const original = Object.getOwnPropertyDescriptor(fakeBrowser, "sidePanel")
+      Object.defineProperty(fakeBrowser, "sidePanel", {
+        configurable: true,
+        value:
+          support === "partial"
+            ? { getPanelBehavior: async () => ({}) }
+            : undefined,
+      })
+      onTestFinished(() => {
+        if (original) Object.defineProperty(fakeBrowser, "sidePanel", original)
+      })
+    }
+    render(<GeneralPage />)
+    await screen.findByText("List density")
+    expect(screen.queryByText("Toolbar icon opens")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Side panel" })).toBeNull()
+  },
+)

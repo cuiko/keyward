@@ -8,7 +8,7 @@ import {
   Trash2Icon,
   UserIcon,
 } from "lucide-react"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useContext, useState } from "react"
 import { callBackground } from "@/background/api"
 import { BusyButton } from "@/components/keyward/busy-button"
 import { ConfirmDialog } from "@/components/keyward/confirm-dialog"
@@ -32,6 +32,7 @@ import type {
 import type { Settings } from "@/lib/settings"
 import { cn } from "@/lib/utils"
 import { useTrashActions } from "../detail/trash-actions"
+import { PanelSelection, SiteHeadingHost } from "../navigation-context"
 import { listedItemKey } from "./list-place"
 import type { ItemDrag } from "./use-folder-drag"
 
@@ -46,7 +47,8 @@ function RowShell({
   return (
     <div
       className={cn(
-        "group/row relative flex items-center gap-1.5 rounded-lg pr-1 pl-2 transition-colors hover:bg-accent has-[:focus-visible]:bg-accent has-[[data-row]:focus-visible]:bg-accent-pressed has-[[data-row]:focus-visible]:ring-1 has-[[data-row]:focus-visible]:ring-inset has-[[data-row]:focus-visible]:ring-brand-ink/25",
+        "group/row relative isolate flex items-center gap-1.5 rounded-lg pr-1 pl-2 transition-colors hover:bg-accent has-[:focus-visible]:bg-accent has-[[data-row]:focus-visible]:bg-accent-pressed has-[[data-row]:focus-visible]:ring-1 has-[[data-row]:focus-visible]:ring-inset has-[[data-row]:focus-visible]:ring-brand-ink/25",
+        "has-[[aria-current=true]]:bg-accent has-[[aria-current=true]]:ring-1 has-[[aria-current=true]]:ring-inset has-[[aria-current=true]]:ring-accent-border",
         compact ? "min-h-9 py-1" : "min-h-13 py-2",
       )}
     >
@@ -73,14 +75,17 @@ function OpenItemButton({
   onOpen: () => void
   children: ReactNode
 }) {
+  const selected = useContext(PanelSelection)
   return (
     <button
       type="button"
+      aria-current={selected === itemKey || undefined}
       title={t("popup.main.viewDetails")}
       {...drag}
       data-row={itemKey}
       onClick={onOpen}
-      className="flex min-w-0 flex-1 items-center gap-2.5 self-stretch pr-1 text-left outline-none"
+      // Extend the native button into the row padding without covering labels or actions.
+      className="flex min-w-0 flex-1 items-center gap-2.5 self-stretch pr-1 text-left outline-none before:absolute before:inset-0 before:-z-1 before:rounded-lg"
     >
       {children}
     </button>
@@ -98,9 +103,9 @@ function RowActions({
   return (
     <div
       className={cn(
-        "flex shrink-0 items-center gap-0.5 text-muted-foreground",
+        "pointer-events-none flex shrink-0 items-center gap-0.5 text-muted-foreground [&>button]:pointer-events-auto",
         quickCopy &&
-          "[@media(hover:hover)]:absolute right-1 group-hover/row:static group-has-[:focus-visible]/row:static [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 in-[[data-dragging]]:opacity-0!",
+          "[@media(hover:hover)]:absolute right-1 group-hover/row:static group-has-[:focus-visible]/row:static [@media(hover:hover)]:[&>button]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/row:[&>button]:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:[&>button]:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 in-[[data-dragging]]:opacity-0!",
       )}
     >
       {children}
@@ -438,14 +443,15 @@ export function LoginRow({
   // The system asks for Touch ID before some vaults hand out a password; the row says so meanwhile.
   const [confirming, setConfirming] = useState(false)
   const compact = density === "compact"
-  const site =
-    login.host &&
-    login.title &&
-    login.title.toLowerCase() !== login.host.toLowerCase()
-      ? `${login.host} · ${login.title}`
-      : login.host || login.title
+  const currentSite = useContext(SiteHeadingHost)
+  const host = login.host?.toLowerCase()
+  const sameTitle = host && host === login.title.toLowerCase()
+  const showHost = host && host !== currentSite?.toLowerCase()
+  const site = [showHost && login.host, !sameTitle && login.title]
+    .filter(Boolean)
+    .join(" · ")
   const secondLine = nameFirst
-    ? login.username || login.host || t("common.noUsername")
+    ? login.username || (!sameTitle && login.host) || t("common.noUsername")
     : site
 
   const copy = async (what: Copyable) => {

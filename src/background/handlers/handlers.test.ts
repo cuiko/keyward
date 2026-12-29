@@ -62,6 +62,24 @@ beforeEach(() => {
 })
 
 describe("popup state", () => {
+  it("keeps panel site lookups in their own window without extending idle time", async () => {
+    const url = "https://example.test/"
+    pageModule.activeTab.mockResolvedValueOnce({ id: TAB, url })
+    const { providers } = fakeProviders([{ info: accountVault }])
+    const listed = vi.spyOn(providers, "loginsForPage")
+    await request(
+      "popup.state",
+      { deferCodes: true },
+      { ...popup, panelWindowId: 8 },
+      providers,
+    )
+    expect(pageModule.activeTab).toHaveBeenLastCalledWith(8)
+    expect(listed.mock.calls[0]?.[1]).toEqual({
+      passive: true,
+      withoutCodes: true,
+    })
+  })
+
   it("names the page without asking any vault when a form needs only that", async () => {
     pageModule.activeTab.mockResolvedValueOnce({
       id: TAB,
@@ -1261,6 +1279,23 @@ describe("using a login found by search on the active page", () => {
 
   beforeEach(() => {
     pageModule.activeTab.mockResolvedValue({ id: TAB, url: page })
+  })
+
+  it("does not link a site after the panel switched to a different page", async () => {
+    const providers = passwordsWithOneLogin()
+    await expect(
+      request(
+        "popup.linkToPage",
+        {
+          vaultId: APPLE_VAULT_ID,
+          loginId: appleLogin,
+          pageHost: "old.example.test",
+        },
+        { ...popup, panelWindowId: 8 },
+        providers,
+      ),
+    ).rejects.toMatchObject({ code: "pageChanged" })
+    expect((await getSettings()).equivalentDomains).toEqual([])
   })
 
   it("makes the two sites equivalent domains, after which the page offers the login", async () => {

@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Cmd } from "@/lib/providers/apple/protocol"
 import {
   clickOverlay,
   type ExtensionHarness,
   launchExtension,
+  openPopupWindow,
   promptHeading,
   savePromptClosed,
 } from "./harness"
@@ -385,6 +386,80 @@ describe("Passwords through its helper", () => {
       .toBe("Saved-1")
   })
 
+  it("shows current site logins before a slow code listing and searches their metadata locally", async () => {
+    await pairPasswords(extension)
+    const page = await extension.context.newPage()
+    await page.goto(`${site.origin}/login`, { waitUntil: "networkidle" })
+    const release = Promise.withResolvers<void>()
+    const waiting = Promise.withResolvers<void>()
+    const answer = passwords.answerQuery.bind(passwords)
+    vi.spyOn(passwords, "answerQuery").mockImplementation(
+      async (cmd, request) => {
+        if (cmd === Cmd.GetOneTimeCodes) {
+          waiting.resolve()
+          await release.promise
+        }
+        return answer(cmd, request)
+      },
+    )
+    const popup = await openPopupWindow(extension, "popup.html", 380, 600)
+    popup.setDefaultTimeout(5000)
+    const rows = popup.locator("[data-row]")
+    const search = popup.getByRole("searchbox")
+    const copyCode = popup.getByRole("button", {
+      name: /Copy verification code for/,
+    })
+    try {
+      await waiting.promise
+      await expect.poll(() => rows.count()).toBe(2)
+      expect(await copyCode.count()).toBe(0)
+      await search.fill("ADMIN")
+      await expect.poll(() => rows.count()).toBe(1)
+      expect(await rows.textContent()).toContain("admin")
+      await search.fill("me@example.test")
+      await expect
+        .poll(() => rows.first().textContent())
+        .toContain("me@example.test")
+      expect(await rows.count()).toBe(1)
+      await search.fill("")
+    } finally {
+      release.resolve()
+    }
+    await copyCode.first().waitFor({ state: "attached" })
+    expect(passwords.queries).not.toContain(Cmd.GetPasswordForLoginName)
+    expect(passwords.queries).not.toContain(Cmd.DidFillOneTimeCode)
+  })
+
+  it("updates an open popup and code field on helper pushes without reading a code", async () => {
+    await pairPasswords(extension)
+    const page = await extension.context.newPage()
+    await page.goto(`${site.origin}/otp`, { waitUntil: "networkidle" })
+    const icons = page.locator("keyward-field-icons")
+    const popup = await openPopupWindow(extension, "popup.html", 380, 600)
+    const buttons = popup.getByRole("button", {
+      name: /Copy verification code for/,
+    })
+    await expect.poll(() => buttons.count()).toBe(1)
+    await expect.poll(() => icons.count()).toBe(1)
+    const before = passwords.logins
+    passwords.queries.length = 0
+    passwords.logins = before.map(({ username, site: host, password }) => ({
+      username,
+      site: host,
+      password,
+    }))
+    passwords.notify({ cmd: Cmd.OneTimeCodeAvailable })
+    await expect.poll(() => buttons.count()).toBe(0)
+    await expect.poll(() => icons.count()).toBe(0)
+    passwords.logins = before
+    passwords.notify({ cmd: Cmd.OneTimeCodeAvailable })
+    await expect.poll(() => buttons.count()).toBe(1)
+    await expect.poll(() => icons.count()).toBe(1)
+    expect(await page.locator("#otp-code").inputValue()).toBe("")
+    expect(passwords.queries).toContain(Cmd.GetOneTimeCodes)
+    expect(passwords.queries).not.toContain(Cmd.DidFillOneTimeCode)
+  })
+
   it("reads the code of the chosen login at once", async () => {
     await pairPasswords(extension)
     const { field, frame, row } = await openMenu("/otp", "#otp-code", "admin")
@@ -657,6 +732,13 @@ it("offers vault-specific actions on this site and search results, preserving th
               vaults,
             },
           }
+        if (type === "apple.codeAccounts")
+          return {
+            ok: true,
+            value: logins
+              .filter((login) => login.hasCode)
+              .map(({ username, host }) => ({ username, domain: host })),
+          }
         if (type === "popup.details")
           return {
             ok: false,
@@ -842,7 +924,7 @@ it("offers vault-specific actions on this site and search results, preserving th
     await menu.getByRole("menuitem", { name: "View details" }).waitFor()
     expect(await menu.getByRole("menuitem", { name: "Edit" }).count()).toBe(0)
     await popup.keyboard.press("Escape")
-    await popup.getByPlaceholder("Search by website").fill("example.test")
+    await popup.getByRole("searchbox").fill("example.test")
     await rightClick()
     await menu.getByRole("menuitem", { name: "Open in Passwords App" }).click()
     await expect
@@ -886,7 +968,7 @@ it("offers vault-specific actions on this site and search results, preserving th
       )
       .toBe("b.example.test")
     // Opening Passwords returns the popup to the selected site's search.
-    expect(await popup.getByPlaceholder("Search by website").inputValue()).toBe(
+    expect(await popup.getByRole("searchbox").inputValue()).toBe(
       "b.example.test",
     )
     await rightClick()
@@ -1022,6 +1104,8 @@ it("distinguishes locked vaults with the same email and keeps the menu focused o
       await popup.mouse.move(0, 0)
       await shot("locked-bitwarden")
       await lockAll.click()
+      // A locked provider already has the unlock heading before the other vault finishes locking.
+      await lockAll.waitFor({ state: "detached" })
       await popup.getByRole("heading", { name: "解锁密码库" }).waitFor()
       expect(await generatorCenter()).toBeCloseTo(190, 0)
       for (const server of ["bitwarden.com", "vault.studio.example"]) {

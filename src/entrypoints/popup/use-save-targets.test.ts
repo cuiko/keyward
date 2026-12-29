@@ -96,3 +96,35 @@ it("ignores a failed lookup after the form has closed", async () => {
   expect(chooseTarget).not.toHaveBeenCalled()
   expect(notifyError).not.toHaveBeenCalled()
 })
+
+it("prefers the active provider, honoring its default account and later manual choices", async () => {
+  vi.useFakeTimers()
+  const apple: SaveTarget = {
+    ...TARGET,
+    id: "apple",
+    kind: "apple",
+    label: "Passwords",
+  }
+  const work = { ...TARGET, id: "work" }
+  const targets = [apple, TARGET, work]
+  for (const [defaultTarget, expected] of [
+    [apple.id, TARGET.id],
+    [work.id, work.id],
+  ] as const) {
+    vi.mocked(callBackground).mockResolvedValue({
+      ...RESPONSE,
+      targets,
+      defaultTarget,
+    })
+    const choose =
+      vi.fn<(choose: (current: string | null) => string | null) => void>()
+    const { unmount } = renderHook(() =>
+      useSaveTargets("example.test", choose, "bitwarden"),
+    )
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    const action = choose.mock.calls[0]?.[0]
+    expect(action?.(null)).toBe(expected)
+    expect(action?.(apple.id)).toBe(apple.id)
+    unmount()
+  }
+})

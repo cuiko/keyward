@@ -75,7 +75,7 @@ function Countdown({
 }
 
 /** A code split in two halves, as authenticator apps show it. */
-function CodeText({ code }: { code: string }) {
+export function CodeText({ code = CODE_MASK }: { code?: string }) {
   const half = Math.ceil(code.length / 2)
   return (
     <span className="font-mono text-lg tracking-wider">
@@ -218,7 +218,7 @@ export function OneTimeCodeField({
         </span>
       ) : (
         <span className="select-all">
-          <CodeText code={code && shown ? code.code : CODE_MASK} />
+          <CodeText code={code && shown ? code.code : undefined} />
         </span>
       )}
     </DetailRow>

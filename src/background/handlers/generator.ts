@@ -27,13 +27,16 @@ function forwardingService(value: unknown): ForwardingService {
 
 export function generatorHandlers() {
   return {
-    "generator.host": { allow: popupOnly, handle: () => activeHost() },
+    "generator.host": {
+      allow: popupOnly,
+      handle: (_, sender) => activeHost(sender),
+    },
     "generator.copy": {
       allow: popupOnly,
-      handle: async ({ password }) => {
+      handle: async ({ password }, sender) => {
         const checkedPassword = requireText(password, "password")
         await copyText(checkedPassword, true)
-        await addHistory(checkedPassword, await activeHost())
+        await addHistory(checkedPassword, await activeHost(sender))
         return null
       },
     },
@@ -48,13 +51,13 @@ export function generatorHandlers() {
     },
     "generator.shown": {
       allow: popupOnly,
-      handle: async ({ value, kind, settle }) => {
+      handle: async ({ value, kind, settle }, sender) => {
         const checkedValue = requireText(value, "value")
         const checkedKind = generatorKind(kind)
         // Nothing is awaited before these, so values are taken in the order the popup showed them.
-        if (settle === true)
-          addWhenSettled(checkedValue, checkedKind, activeHost)
-        else await addShownNow(checkedValue, checkedKind, activeHost)
+        const host = () => activeHost(sender)
+        if (settle === true) addWhenSettled(checkedValue, checkedKind, host)
+        else await addShownNow(checkedValue, checkedKind, host)
         return null
       },
     },
@@ -90,10 +93,10 @@ export function generatorHandlers() {
     },
     "generator.forwardedEmail": {
       allow: popupOnly,
-      handle: async ({ service }) => {
+      handle: async ({ service }, sender) => {
         const alias = await forwardedEmail(
           forwardingService(service),
-          await activeHost(),
+          await activeHost(sender),
         )
         return { alias }
       },

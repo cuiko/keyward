@@ -9,6 +9,8 @@ interface MainLists {
   accounts: VaultView[]
   account?: VaultView
   anyVaultReady: boolean
+  /** Availability belongs to the selected provider/account, independent of a pending search. */
+  scopeReady: boolean
   /** What is searched; empty for the page's logins, and until a vault is ready to search. */
   search: string
   /** Whether the provider tabs show: once a vault is ready and there are vaults of both kinds. */
@@ -34,8 +36,6 @@ interface MainLists {
   kindVaults: VaultView[]
   /** The site's items in ready vaults. */
   siteItemCount: number
-  /** Whether to say that Apple's helper cannot search for the text. */
-  appleSearchHint: boolean
 }
 
 export function mainLists({
@@ -60,8 +60,6 @@ export function mainLists({
 }): MainLists {
   const kinds = new Set(vaults.map((vault) => vault.kind))
   const anyVaultReady = vaults.some((vault) => vault.status === "ready")
-  // Nothing can be searched or filtered until a vault is ready; the view offers to connect instead.
-  const search = anyVaultReady ? query.trim() : ""
   const tabsShown = anyVaultReady && kinds.size > 1
   // Locking hides the tabs, and with them the choice of one; the choice comes back with them.
   const activeTab = tabsShown && tab !== "all" && kinds.has(tab) ? tab : "all"
@@ -79,6 +77,10 @@ export function mainLists({
     account
       ? vault.id === account.id
       : activeTab === "all" || vault.kind === activeTab
+  const scopeReady = vaults.some(
+    (vault) => inTab(vault) && vault.status === "ready",
+  )
+  const search = scopeReady ? query.trim() : ""
   const shown = (search ? (results ?? []) : vaults).filter(inTab)
   const shownReady = shown.some((vault) => vault.status === "ready")
   // With one provider in view, a provider that can list a whole vault offers its item and group
@@ -119,15 +121,11 @@ export function mainLists({
         : count,
     0,
   )
-  // Apple's helper looks logins up by site only, so a search for other text cannot reach it.
-  const appleSearchHint =
-    search !== "" &&
-    !search.includes(".") &&
-    shown.some((vault) => vault.kind === "apple" && vault.status === "ready")
   return {
     accounts,
     account,
     anyVaultReady,
+    scopeReady,
     search,
     tabsShown,
     providerKinds: [...kinds],
@@ -141,7 +139,6 @@ export function mainLists({
     failedAccounts,
     kindVaults,
     siteItemCount,
-    appleSearchHint,
   }
 }
 

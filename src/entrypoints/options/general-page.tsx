@@ -22,6 +22,7 @@ import {
   rememberLoginMethods,
   rememberRecentFills,
 } from "@/lib/settings"
+import { supportsSidePanel, type ToolbarMode } from "@/lib/side-panel"
 import { cn } from "@/lib/utils"
 import { DefaultPassword } from "./default-password"
 import {
@@ -36,6 +37,39 @@ import { SettingsTools } from "./settings-tools"
 import { useDefaultPassword } from "./use-site-preview"
 import { useConfiguredVaults } from "./use-vault-accounts"
 import { DefaultVaultSources } from "./vault-menu"
+
+/** Chrome persists the toolbar action per profile, independently of the service worker. */
+function useToolbarAction() {
+  const [action, setAction] = useState<ToolbarMode | null | undefined>()
+  useEffect(() => {
+    if (!supportsSidePanel()) {
+      setAction(null)
+      return
+    }
+    const read = async () => {
+      try {
+        const behavior = await browser.sidePanel.getPanelBehavior()
+        setAction(behavior.openPanelOnActionClick ? "sidePanel" : "popup")
+      } catch {
+        setAction(null)
+      }
+    }
+    void read()
+    window.addEventListener("focus", read)
+    return () => window.removeEventListener("focus", read)
+  }, [])
+
+  const change = (mode: ToolbarMode) => {
+    void callBackground("options.toolbarMode", { mode }).then(
+      () => setAction(mode),
+      (error) => {
+        setAction(null)
+        notifyError(error)
+      },
+    )
+  }
+  return { action, change }
+}
 
 /** Who controls the browser's offer to save, read again when it may have changed. */
 function useBrowserSavingControl(
@@ -206,6 +240,7 @@ function LoginMethodPreferences({
 
 export function GeneralPage() {
   const [settings, update] = useSettings()
+  const toolbar = useToolbarAction()
   const { vaults, vaultNames, looked } = useConfiguredVaults(
     settings?.appleEnabled,
   )
@@ -217,6 +252,7 @@ export function GeneralPage() {
   const password = useDefaultPassword()
   // The page draws once all of it is known, so no row pushes the others down after the fact.
   if (
+    toolbar.action === undefined ||
     methods === null ||
     !position ||
     !settings ||
@@ -268,6 +304,19 @@ export function GeneralPage() {
               onChange={(language) => update({ language })}
             />
           </Option>
+          {toolbar.action && (
+            <Option name={t("options.keys.toolbar.name")}>
+              <Segmented
+                label={t("options.keys.toolbar.name")}
+                value={toolbar.action}
+                options={[
+                  ["popup", t("options.keys.toolbar.popup")],
+                  ["sidePanel", t("options.keys.toolbar.sidePanel")],
+                ]}
+                onChange={toolbar.change}
+              />
+            </Option>
+          )}
           <SwitchOption
             name={t("options.keys.loginCountBadge.name")}
             checked={settings.loginCountBadge}

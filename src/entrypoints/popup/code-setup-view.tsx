@@ -16,7 +16,7 @@ import { APPLE_VAULT_ID } from "@/lib/providers/apple/vault-id"
 import type { LoginSummary, VaultInfo } from "@/lib/providers/types"
 import { LockedVaultCard } from "./connect-card"
 import { BackHeader } from "./header"
-import { isPoppedOut } from "./pop-out"
+import { isToolbarPopup } from "./surface"
 
 /** A place the key can go: the Passwords app, or a Bitwarden login. */
 interface Choice {
@@ -193,7 +193,7 @@ export function CodeSetupView({
             <Button
               ref={doneButton}
               variant="outline"
-              onClick={() => (isPoppedOut ? onBack() : window.close())}
+              onClick={() => (isToolbarPopup ? window.close() : onBack())}
             >
               {t("popup.codeSetup.done")}
             </Button>

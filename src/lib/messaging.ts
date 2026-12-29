@@ -6,6 +6,7 @@
 
 import type { ErrorCode } from "./error-codes"
 import { isRecord } from "./guards"
+import { SIDE_PANEL_PATH } from "./side-panel"
 
 type SenderKind =
   | "popup"
@@ -22,6 +23,7 @@ type SenderKind =
 
 const PAGE_KINDS: Record<string, SenderKind> = {
   "/popup.html": "popup",
+  [SIDE_PANEL_PATH]: "popup",
   "/options.html": "options",
   "/inline-menu.html": "menu",
   "/save-prompt.html": "savePrompt",
@@ -30,6 +32,7 @@ const PAGE_KINDS: Record<string, SenderKind> = {
 }
 
 interface Envelope {
+  panelWindowId?: number
   keyward: 1
   type: string
   payload: unknown
@@ -51,7 +54,10 @@ export class RequestError extends Error {
 /** A map from request type to its payload and result, implemented by the background. */
 type ApiShape = Record<string, { payload: object | null; result: unknown }>
 
-export type Sender = Browser.runtime.MessageSender & { kind: SenderKind }
+export type Sender = Browser.runtime.MessageSender & {
+  kind: SenderKind
+  panelWindowId?: number
+}
 
 /**
  * A payload as a handler receives it. A sender can put anything in a message, whatever the API
@@ -113,10 +119,21 @@ export function serveRequests<Api extends ApiShape>(
         sendResponse(errorReply("Not allowed", "forbidden"))
         return false
       }
+      const context: Sender = { ...sender, kind }
+      if (
+        kind === "popup" &&
+        sender.url &&
+        new URL(sender.url).pathname === SIDE_PANEL_PATH
+      ) {
+        const id = message.panelWindowId
+        if (typeof id !== "number" || !Number.isInteger(id) || id < 0) {
+          sendResponse(errorReply("Missing panel window", "forbidden"))
+          return false
+        }
+        context.panelWindowId = id
+      }
       Promise.resolve()
-        .then(() =>
-          entry.handle(fieldsOf(message.payload), { ...sender, kind }),
-        )
+        .then(() => entry.handle(fieldsOf(message.payload), context))
         .then(
           (value) =>
             sendResponse({
@@ -139,10 +156,16 @@ export function serveRequests<Api extends ApiShape>(
 export async function sendRequest<
   Api extends ApiShape,
   K extends keyof Api & string,
->(type: K, payload: Api[K]["payload"]): Promise<Api[K]["result"]> {
+>(
+  type: K,
+  payload: Api[K]["payload"],
+  panelWindowId?: Promise<number | undefined>,
+): Promise<Api[K]["result"]> {
   const envelope: Envelope = { keyward: 1, type, payload }
   let reply: Reply<Api[K]["result"]> | undefined
   try {
+    if (panelWindowId !== undefined)
+      envelope.panelWindowId = await panelWindowId
     reply = await browser.runtime.sendMessage(envelope)
   } catch (error) {
     // Chrome rejects the message when the background stops before it answers, as when its service

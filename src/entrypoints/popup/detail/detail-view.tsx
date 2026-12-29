@@ -12,26 +12,26 @@ import {
 import { SiteIcon } from "@/components/keyward/site-icon"
 import { confirmsWithSystem } from "@/components/keyward/vault-traits"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { useBackgroundQuery } from "@/hooks/use-background-query"
 import { t } from "@/lib/i18n"
+import { onCodeChange } from "@/lib/popup-session"
 import type {
   LoginSummary,
   PasskeySummary,
   VaultInfo,
 } from "@/lib/providers/types"
-import { cn } from "@/lib/utils"
+import { onPanelPageChange } from "../surface"
 import type { ArchiveInfo, TrashInfo } from "../views"
-import { IconButton, Section } from "./detail-parts"
+import { DetailRow, IconButton, MaskText, Section } from "./detail-parts"
 import {
   AttachmentsSection,
   CustomFieldsSection,
-  ItemDetailHeader,
+  ItemDetail,
   ItemLifecycleActions,
-  ItemTitle,
   TrashedFallbackSection,
 } from "./item-detail"
 import {
+  CredentialRows,
   CredentialsSection,
   LoginInfoSection,
   NotesSection,
@@ -39,6 +39,7 @@ import {
   WebsitesSection,
 } from "./login-sections"
 import { LoginShortcuts } from "./login-shortcuts"
+import { CodeText } from "./one-time-code-field"
 
 /**
  * The login's passkeys, each removed once the user confirms it in a dialog. Once a passkey is gone,
@@ -146,21 +147,19 @@ function PasskeysSection({
   )
 }
 
-/** Placeholder rows shown until the login's details arrive. */
-function DetailSkeleton() {
+/** Keep fields stationary during the request, using only the selected row's summary. */
+function PendingLogin({ login }: { login: LoginSummary }) {
   return (
-    <div role="status" className="flex flex-col gap-1.5">
-      <span className="sr-only">{t("common.loading")}</span>
-      {["w-40", "w-28"].map((width) => (
-        <div
-          key={width}
-          className="flex min-h-12 flex-col justify-center gap-1.5 py-2"
-        >
-          <Skeleton className="h-3 w-12" />
-          <Skeleton className={cn("h-3.5", width)} />
-        </div>
-      ))}
-    </div>
+    <CredentialRows username={login.username}>
+      <DetailRow label={t("popup.detail.password")}>
+        <MaskText />
+      </DetailRow>
+      {login.hasCode && (
+        <DetailRow label={t("popup.detail.code")}>
+          <CodeText />
+        </DetailRow>
+      )}
+    </CredentialRows>
   )
 }
 
@@ -218,6 +217,15 @@ export function DetailView({
     },
   })
 
+  useEffect(() => {
+    if (vault.kind !== "apple") return
+    return onCodeChange(() => {
+      // Drop the old field and its cached value before asking about availability.
+      updateDetails((current) => ({ ...current, hasCode: false }))
+      reload()
+    })
+  }, [vault.kind, reload, updateDetails])
+
   /** True once the login is gone; false when the request failed and its error shows. */
   const remove = async () =>
     (await requestOrNotify(async () => {
@@ -238,12 +246,17 @@ export function DetailView({
   const canTransfer = (transferInfo?.targets.length ?? 0) > 0
 
   // An older background without the request leaves the login as it is, with no message.
-  const { data: pageLink } = useBackgroundQuery("popup.pageLink", ids, {
+  const {
+    data: pageLink,
+    reload: reloadLink,
+    pending: checkingLink,
+  } = useBackgroundQuery("popup.pageLink", ids, {
     enabled: !trashed && !archived && details !== null,
   })
+  useEffect(() => onPanelPageChange(reloadLink), [reloadLink])
   const linkToPage = (host: string) =>
     requestOrNotify(async () => {
-      await callBackground("popup.linkToPage", ids)
+      await callBackground("popup.linkToPage", { ...ids, pageHost: host })
       notify(t("popup.detail.linkedToPage", { host }), "success")
       onDone()
     })
@@ -251,115 +264,102 @@ export function DetailView({
   const summaryOnly = !details && ambiguousListing(loadError)
   const name = details?.name || login.title
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <ItemDetailHeader
-        title={t("popup.detail.title")}
-        vaultId={vault.id}
-        itemId={login.id}
-        details={details}
-        onFavoriteChange={(favorite) =>
-          updateDetails((current) => ({ ...current, favorite }))
-        }
-        onBack={onBack}
-        onDone={onDone}
-        onEdit={details?.editable ? onEdit : onEditCredentials}
-        name={name}
-        onDelete={!trashed && !archived ? remove : undefined}
-        onTransfer={canTransfer ? onTransfer : undefined}
-      />
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
-        <ItemTitle
-          vault={vault}
-          icon={
-            <SiteIcon
+    <ItemDetail
+      icon={<SiteIcon host={login.host} text={name} />}
+      title={t("popup.detail.title")}
+      vault={vault}
+      itemId={login.id}
+      details={details}
+      onFavoriteChange={(favorite) =>
+        updateDetails((current) => ({ ...current, favorite }))
+      }
+      onBack={onBack}
+      onDone={onDone}
+      onEdit={details?.editable ? onEdit : onEditCredentials}
+      name={name}
+      onDelete={!trashed && !archived ? remove : undefined}
+      onTransfer={canTransfer ? onTransfer : undefined}
+    >
+      {!details && !loadError && <PendingLogin login={login} />}
+      {details && (
+        <div className="flex flex-col gap-3">
+          <CredentialsSection
+            ids={ids}
+            details={details}
+            confirmsWithSystem={systemConfirms}
+            onRepromptPassed={reload}
+          />
+          <WebsitesSection
+            uris={details.uris}
+            pageHost={checkingLink ? undefined : pageLink?.pageHost}
+            onLinkToPage={(host) => void linkToPage(host)}
+          />
+          {!trashed && !archived && (
+            <LoginShortcuts
+              key={JSON.stringify(ids)}
+              {...ids}
               host={login.host}
-              text={name}
-              className="size-8 text-sm"
+              passkey={!!(details.hasPasskey || details.passkeys?.length)}
             />
-          }
-          name={name}
-        />
-        {!details && !loadError && <DetailSkeleton />}
-        {details && (
-          <div className="flex flex-col gap-3">
-            <CredentialsSection
-              ids={ids}
-              details={details}
-              confirmsWithSystem={systemConfirms}
-              onRepromptPassed={reload}
-            />
-            <WebsitesSection
-              uris={details.uris}
-              pageHost={pageLink?.pageHost}
-              onLinkToPage={(host) => void linkToPage(host)}
-            />
-            {!trashed && !archived && (
-              <LoginShortcuts
-                key={JSON.stringify(ids)}
-                {...ids}
-                host={login.host}
-                passkey={!!(details.hasPasskey || details.passkeys?.length)}
-              />
-            )}
-            <NotesSection notes={details.notes} />
-            <CustomFieldsSection fields={details.customFields ?? []} />
-            <AttachmentsSection files={details.attachments} />
-            <PasskeysSection
-              passkeys={details.passkeys}
-              editable={details.editable && !trashed && !archived}
-              onRemove={async (credentialId) =>
-                (await requestOrNotify(async () => {
-                  await callBackground("popup.removePasskey", {
-                    ...ids,
-                    credentialId,
-                  })
-                  notify(t("popup.detail.passkeyRemoved"), "success")
-                  reload()
-                  return true
-                })) === true
-              }
-            />
-            <LoginInfoSection
-              details={details}
-              trashed={trashed}
-              archived={archived}
-              onPasswordHistory={onPasswordHistory}
-            />
-            <ItemLifecycleActions
-              vaultId={vault.id}
-              itemId={login.id}
-              name={name}
-              trashed={trashed}
-              archived={archived}
-              onDone={onDone}
-            />
-          </div>
-        )}
-        {summaryOnly && (
-          <div className="flex flex-col gap-3">
-            <UsernameRow username={login.username} />
-            {login.host && <WebsitesSection uris={[login.host]} />}
-          </div>
-        )}
-        {(details || summaryOnly) && onOpenPasswords && (
-          <Button
-            variant="outline"
-            onClick={() => void requestOrNotify(onOpenPasswords)}
-          >
-            <ExternalLinkIcon data-icon="inline-start" />
-            {t("popup.detail.openInPasswordsApp")}
-          </Button>
-        )}
-        {!details && Boolean(loadError) && trashed && (
-          <TrashedFallbackSection
-            vault={vault}
+          )}
+          <NotesSection notes={details.notes} />
+          <CustomFieldsSection fields={details.customFields ?? []} />
+          <AttachmentsSection files={details.attachments} />
+          <PasskeysSection
+            passkeys={details.passkeys}
+            editable={details.editable && !trashed && !archived}
+            onRemove={async (credentialId) =>
+              (await requestOrNotify(async () => {
+                await callBackground("popup.removePasskey", {
+                  ...ids,
+                  credentialId,
+                })
+                notify(t("popup.detail.passkeyRemoved"), "success")
+                reload()
+                return true
+              })) === true
+            }
+          />
+          <LoginInfoSection
+            details={details}
+            trashed={trashed}
+            archived={archived}
+            onPasswordHistory={onPasswordHistory}
+          />
+          <ItemLifecycleActions
+            vaultId={vault.id}
             itemId={login.id}
             name={name}
             trashed={trashed}
+            archived={archived}
             onDone={onDone}
           />
-        )}
-      </div>
-    </div>
+        </div>
+      )}
+      {summaryOnly && (
+        <div className="flex flex-col gap-3">
+          <UsernameRow username={login.username} />
+          {login.host && <WebsitesSection uris={[login.host]} />}
+        </div>
+      )}
+      {(details || summaryOnly) && onOpenPasswords && (
+        <Button
+          variant="outline"
+          onClick={() => void requestOrNotify(onOpenPasswords)}
+        >
+          <ExternalLinkIcon data-icon="inline-start" />
+          {t("popup.detail.openInPasswordsApp")}
+        </Button>
+      )}
+      {!details && Boolean(loadError) && trashed && (
+        <TrashedFallbackSection
+          vault={vault}
+          itemId={login.id}
+          name={name}
+          trashed={trashed}
+          onDone={onDone}
+        />
+      )}
+    </ItemDetail>
   )
 }

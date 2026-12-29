@@ -1,51 +1,15 @@
-import type { Page, Worker } from "playwright-core"
+import type { Worker } from "playwright-core"
 import { expect, it } from "vitest"
 import {
   ABSENCE_WAIT_MS,
   clickOverlay,
-  type ExtensionHarness,
   launchExtension,
   promptHeading,
+  restartWorker,
   savePromptClosed,
 } from "./harness"
 import { startMockBitwarden } from "./mock-bitwarden"
 import { SLOW_REPLY_MS, startTestSite } from "./test-site"
-
-/** Stop only Keyward's worker in the disposable profile. Chrome can reuse its CDP
- * target ID, so verify a fresh execution context after the page wakes the worker. */
-async function restartWorker(
-  extension: ExtensionHarness,
-  page: Page,
-  worker: Worker,
-) {
-  const session = await extension.context.newCDPSession(page)
-  const previous = await worker.evaluate(() => {
-    performance.mark("before-restart")
-    return performance.timeOrigin
-  })
-  try {
-    const running = (await session.send("Target.getTargets")).targetInfos.find(
-      (each) => each.type === "service_worker" && each.url === worker.url(),
-    )
-    if (!running) throw new Error("Keyward worker not running")
-    await session.send("Target.closeTarget", { targetId: running.targetId })
-  } finally {
-    await session.detach()
-  }
-
-  await page.reload({ waitUntil: "networkidle" })
-  const current = extension.context
-    .serviceWorkers()
-    .find((each) => each.url() === worker.url())
-  if (!current) throw new Error("Keyward worker did not wake")
-  const fresh = await current.evaluate(() => ({
-    started: performance.timeOrigin,
-    marks: performance.getEntriesByName("before-restart").length,
-  }))
-  expect(fresh.started).toBeGreaterThan(previous)
-  expect(fresh.marks).toBe(0)
-  return current
-}
 
 /** Read the visible count for the test tab, including after Chrome has replaced the worker. */
 async function badge(worker: Worker, url: string) {

@@ -26,7 +26,7 @@ import {
   samePasswordOptions,
   type UsernameOptions,
 } from "@/lib/generator"
-import { isPoppedOut } from "../pop-out"
+import { isToolbarPopup } from "../surface"
 import { usePasswordProfile } from "./use-password-profile"
 
 /**
@@ -99,7 +99,7 @@ export function useGeneratorState() {
   // Settings can change while the standalone generator stays open. Keep
   // its active tab and password, but never reuse another service's alias.
   useEffect(() => {
-    if (!isPoppedOut || !choices) return
+    if (isToolbarPopup || !choices) return
     return generatorChoicesItem.watch((saved) => {
       const { username, registrationType, registrationService, hiddenAliases } =
         withDefaults(saved)

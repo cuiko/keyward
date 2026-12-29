@@ -3,6 +3,7 @@ import type {
   ArchivedItem,
   LoginSummary,
   NoteSummary,
+  ProviderKind,
   TrashedItem,
   VaultInfo,
 } from "@/lib/providers/types"
@@ -44,6 +45,7 @@ export type View =
   | PopupView
   | {
       name: "add"
+      preferredProvider?: ProviderKind
       vaultId?: string
       folderId?: string
       startWithNote?: boolean

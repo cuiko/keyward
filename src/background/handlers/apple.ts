@@ -6,11 +6,11 @@ import {
 } from "@/lib/providers/apple/helper-session"
 import { APPLE_VAULT_ID } from "@/lib/providers/apple/vault-id"
 import { VaultError } from "@/lib/providers/types"
-import { getSettings, updateSettings } from "@/lib/settings"
+import { getSettings, siteSettingsFor, updateSettings } from "@/lib/settings"
 import type { BackgroundApi } from "../api"
 import { MAX_HOST_LENGTH } from "../limits"
 import { openPopup } from "../popup-window"
-import { connectPages, popupOnly } from "./request-context"
+import { activePage, connectPages, popupOnly } from "./request-context"
 import { requireText, siteInput } from "./validation"
 
 export function appleHandlers(apple: AppleProvider) {
@@ -26,6 +26,16 @@ export function appleHandlers(apple: AppleProvider) {
   }
 
   return {
+    "apple.codeAccounts": {
+      allow: popupOnly,
+      handle: async ({ url }, sender) => {
+        const { page } = await activePage(sender)
+        if (!page || page.href !== url || !apple.helper.paired) return []
+        const { vaults } = siteSettingsFor(await getSettings(), page.hostname)
+        if (vaults && !vaults.includes(APPLE_VAULT_ID)) return []
+        return apple.api.listCodes(page, [])
+      },
+    },
     "apple.state": {
       allow: popupOnly,
       handle: () => apple.helper.getState(),

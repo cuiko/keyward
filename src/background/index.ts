@@ -1,11 +1,16 @@
 import { controlBrowserSaving } from "@/lib/browser-saving"
 import { senderKind, serveRequests } from "@/lib/messaging"
-import { announceVaultLock, onVaultLock } from "@/lib/popup-session"
+import {
+  announceCodeChange,
+  announceVaultLock,
+  onVaultLock,
+} from "@/lib/popup-session"
 import { AppleProvider } from "@/lib/providers/apple/apple-provider"
 import { APPLE_VAULT_ID } from "@/lib/providers/apple/vault-id"
 import { BitwardenProvider } from "@/lib/providers/bitwarden/bitwarden-provider"
 import { loadVaultCrypto } from "@/lib/providers/bitwarden/sdk-loader"
 import { getSettings, settingsItem } from "@/lib/settings"
+import { supportsSidePanel } from "@/lib/side-panel"
 import { announceChanges } from "./announcements"
 import {
   APPLE_PAIRING_PORT,
@@ -44,6 +49,7 @@ import { pins } from "./site-pins"
 import { protectLocalStorage, refreshFrames } from "./storage-access"
 import { SubmissionGate } from "./submission-gate"
 import { watchToolbar } from "./toolbar"
+import { configureToolbar } from "./toolbar-mode"
 
 /** The longest time without input that Chrome can wait for before it reports the user idle. */
 const MAX_IDLE_SECONDS = 4 * 60 * 60
@@ -85,6 +91,7 @@ async function runCommand(
 /** Wires the providers to messages, alarms and commands. Listeners are registered synchronously. */
 export function startBackground(): void {
   protectLocalStorage()
+  if (supportsSidePanel()) void configureToolbar().catch(() => {})
   // Only mark cleanup complete after all stores succeeded. A later start retries failures.
   void retireLegacyForwarding().catch(() => {})
   watchPopupSession()
@@ -187,7 +194,10 @@ export function startBackground(): void {
     announce()
   })
   // A Passwords code added or removed changes which code fields get the icon.
-  apple.helper.onCodesChanged(announce)
+  apple.helper.onCodesChanged(() => {
+    announce()
+    void announceCodeChange().catch(() => {})
+  })
 
   const promptPorts = new Map<string, PopupPromptLifecycle>([
     [HTTP_AUTH_PORT, httpAuth],

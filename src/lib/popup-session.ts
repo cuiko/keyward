@@ -4,6 +4,20 @@ import { serialQueue } from "./serial-queue"
 export const VIEW_CACHE_KEY = "popup.viewCache"
 export const VIEW_CACHE_TTL_MS = 2 * 60_000
 const LOCK_KEY = "vault.locked"
+const CODE_CHANGE_KEY = "apple.codesChanged"
+
+/** Only a revision crosses extension contexts. The helper's payload stays in the worker. */
+export function announceCodeChange() {
+  return browser.storage.session.set({ [CODE_CHANGE_KEY]: crypto.randomUUID() })
+}
+
+export function onCodeChange(refresh: () => void) {
+  const changed = (changes: Record<string, Browser.storage.StorageChange>) => {
+    if (changes[CODE_CHANGE_KEY]?.newValue) refresh()
+  }
+  browser.storage.session.onChanged.addListener(changed)
+  return () => browser.storage.session.onChanged.removeListener(changed)
+}
 
 /** A lock is distinct from a sync. Open views should drop private state only for this vault. */
 export function announceVaultLock(vaultId: string): Promise<void> {

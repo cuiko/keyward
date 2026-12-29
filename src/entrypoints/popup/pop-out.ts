@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react"
 import type { ListPlace } from "./main/list-place"
 import type { GeneratorPreview } from "./navigation-context"
+import { isToolbarPopup } from "./surface"
 import { type SerializedListPlace, serializeListPlace } from "./view-cache"
 import { compactView, type View } from "./views"
 
@@ -20,12 +21,9 @@ const POPPED_VIEW_KEY = "popup.poppedView:"
 export const POPUP_WIDTH = 380
 export const POPUP_HEIGHT = 600
 
-/** Whether this page runs in a window of its own rather than as the toolbar popup. */
-export const isPoppedOut = new URLSearchParams(location.search).has("window")
-
 /** Closes the toolbar popup; a popped-out window stays open until the user closes it. */
 export function closeIfPopup(): void {
-  if (!isPoppedOut) window.close()
+  if (isToolbarPopup) window.close()
 }
 
 const heldPorts = new Map<string, Browser.runtime.Port>()

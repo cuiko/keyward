@@ -15,6 +15,7 @@ import { VAULTS_CHANGED_KEY, type VaultView } from "@/background/api"
 import { Announcer } from "@/components/keyward/announcer"
 import { isRecord } from "@/lib/guards"
 import { t } from "@/lib/i18n"
+import { announceCodeChange } from "@/lib/popup-session"
 import type { View } from "../views"
 import { type ListPlace, newListPlace } from "./list-place"
 import { MainView } from "./main-view"
@@ -140,6 +141,51 @@ function renderPendingLibrary() {
 }
 
 describe("popup main view", () => {
+  it("combines a local nickname match with Bitwarden results, then refreshes only the website search on a code change", async () => {
+    const personal = vault("bw", "Personal", "ready", "Team vault")
+    const apple: VaultView = {
+      ...vault("apple", "Passwords", "ready"),
+      kind: "apple",
+      logins: [
+        { id: "local", username: "sample", title: "Example", nickname: "Café" },
+      ],
+    }
+    const remote = {
+      ...apple,
+      logins: [{ id: "remote", username: "remote", title: "remote.test" }],
+    }
+    answerWith([apple, personal])
+    const answer = background.answer
+    const searchRequests: unknown[] = []
+    background.answer = (type, payload) => {
+      if (type !== "popup.search" || !isRecord(payload))
+        return answer(type, payload)
+      searchRequests.push(payload)
+      if (payload.scope === "apple") return [{ ...remote, logins: [] }]
+      return [
+        payload.query === "cafe" ? { ...apple, logins: [] } : remote,
+        personal,
+      ]
+    }
+    render(<Popup place={newListPlace()} />)
+    await screen.findByRole("tab", { name: "This site" })
+    const search = screen.getByRole("searchbox")
+    fireEvent.change(search, { target: { value: "cafe" } })
+    await waitFor(() => expect(searchRequests).toHaveLength(1))
+    await screen.findByText("Café")
+    expect(screen.getByText("Team vault")).toBeTruthy()
+    fireEvent.change(search, { target: { value: "remote.test" } })
+    await screen.findByText("remote.test")
+    expect(screen.queryByText("Café")).toBeNull()
+    await act(async () => announceCodeChange())
+    await waitFor(() => expect(screen.queryByText("remote.test")).toBeNull())
+    expect(screen.getByText("Team vault")).toBeTruthy()
+    expect(searchRequests.at(-1)).toEqual({
+      query: "remote.test",
+      scope: "apple",
+    })
+  })
+
   it("offers a retry after a failed search without clearing the query", async () => {
     const personal = vault("bw", "Personal", "ready", "Router")
     answerWith([personal])
@@ -240,8 +286,9 @@ describe("popup main view", () => {
     const passwords = await screen.findByRole("tab", { name: "Passwords" })
     fireEvent.click(screen.getByRole("tab", { name: "Bitwarden" }))
     fireEvent.click(passwords)
-    expect(await screen.findByText("example.com · First")).toBeTruthy()
-    expect(screen.queryByText("This site · example.com")).toBeNull()
+    expect(await screen.findByText("First")).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "example.com" })).toBeTruthy()
+    expect(screen.queryByText("example.com · First")).toBeNull()
     expect(screen.queryByTitle("Show or hide")).toBeNull()
     expect(passwords.title).toBe("Passwords (1)")
     fireEvent.keyDown(passwords, { key: "ArrowDown" })
@@ -256,8 +303,10 @@ describe("popup main view", () => {
     answerWith([apple, vault("bw", "Work", "ready", "Second")])
     const place = newListPlace()
     render(<Popup place={place} />)
-    const tabs = await screen.findByRole("tablist")
-    const scroller = tabs.parentElement?.parentElement?.nextElementSibling
+    await screen.findByRole("tablist")
+    const scroller = document
+      .querySelector("[data-row]")
+      ?.closest(".overflow-y-auto")
     if (!(scroller instanceof HTMLElement)) throw new Error("Missing list")
     scroller.scrollTop = 123
     fireEvent.click(screen.getByRole("tab", { name: "Passwords" }))
@@ -306,9 +355,7 @@ describe("popup main view", () => {
   it("gives the focus back to the row whose details were opened", async () => {
     answerWith([vault("bw", "Personal", "ready", "First", "Second", "Third")])
     render(<Popup place={newListPlace()} />)
-    const second = (await screen.findByText("example.com · Second")).closest(
-      "[data-row]",
-    )
+    const second = (await screen.findByText("Second")).closest("[data-row]")
     expect(second).not.toBeNull()
 
     fireEvent.click(second as Element)
@@ -322,15 +369,13 @@ describe("popup main view", () => {
     const place = newListPlace()
     answerWith([vault("bw", "Personal", "ready", "First", "Second", "Third")])
     render(<Popup place={place} />)
-    fireEvent.click(await screen.findByText("example.com · Third"))
+    fireEvent.click(await screen.findByText("Third"))
 
     // The item was deleted from its details, which also drops the list that was kept.
     answerWith([vault("bw", "Personal", "ready", "First")])
     delete place.loaded
     fireEvent.click(await screen.findByRole("button", { name: "Back" }))
-    const first = (await screen.findByText("example.com · First")).closest(
-      "[data-row]",
-    )
+    const first = (await screen.findByText("First")).closest("[data-row]")
     if (!(first instanceof HTMLElement)) throw new Error("No row for First")
     first.focus()
 
@@ -344,11 +389,11 @@ describe("popup main view", () => {
   it("shows the list at once on return, before the vaults are read again", async () => {
     answerWith([vault("bw", "Personal", "ready", "First", "Second")])
     render(<Popup place={newListPlace()} />)
-    fireEvent.click(await screen.findByText("example.com · Second"))
+    fireEvent.click(await screen.findByText("Second"))
     const unanswered = new Promise(() => {})
     background.answer = () => unanswered
     fireEvent.click(await screen.findByRole("button", { name: "Back" }))
-    expect(screen.getByText("example.com · First")).toBeTruthy()
+    expect(screen.getByText("First")).toBeTruthy()
     await waitFor(() => expect(focusedRowKey()).toBe("bw:login-1"))
   })
 
@@ -412,6 +457,7 @@ describe("popup main view", () => {
     const search = await screen.findByRole("searchbox")
     fireEvent.change(search, { target: { value: "exam" } })
     searching.resolve([work, home])
+    await screen.findByText("example.com · Router")
     await screen.findByText("Intranet")
     fireEvent.click(screen.getByRole("button", { name: "Work" }))
     await waitFor(() => expect(screen.queryByText("Intranet")).toBeNull())
@@ -452,7 +498,7 @@ describe("popup main view", () => {
 
     answerWith([vault("bw", "Personal", "ready", "Intranet")])
     render(<Popup place={newListPlace()} />)
-    await screen.findByText("example.com · Intranet")
+    await screen.findByText("Intranet")
     expect(screen.queryByRole("button", { name: "Lock Personal" })).toBeNull()
   })
 
@@ -625,13 +671,13 @@ describe("popup main view", () => {
     const answer = vi.fn(background.answer)
     background.answer = answer
     render(<Popup place={newListPlace()} />)
-    await screen.findByText("example.com · Alpha")
+    await screen.findByText("Alpha")
     answer.mockClear()
     await act(async () => {
       await fakeBrowser.storage.local.set({ [VAULTS_CHANGED_KEY]: 1 })
     })
     expect(answer.mock.calls).toEqual([["popup.state", { statusOnly: true }]])
-    expect(screen.getByText("example.com · Alpha")).toBeTruthy()
+    expect(screen.getByText("Alpha")).toBeTruthy()
   })
 
   it.each(["Enter", "ArrowDown"])(
@@ -785,7 +831,7 @@ describe("popup main view", () => {
     answerWith([vault("bw", "Personal", "ready", "First")])
     render(<Popup place={newListPlace()} />)
 
-    await screen.findByText("example.com · First")
+    await screen.findByText("First")
     expect(
       screen.getByRole("button", { name: "Add item" }).hasAttribute("disabled"),
     ).toBe(false)

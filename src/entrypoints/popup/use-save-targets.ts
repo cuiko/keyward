@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { callBackground, type SaveTarget } from "@/background/api"
 import { notifyError } from "@/components/keyward/notify"
-import type { VaultInfo } from "@/lib/providers/types"
+import type { ProviderKind, VaultInfo } from "@/lib/providers/types"
 
 /** The places that can store a login are asked for once typing in the site pauses this long. */
 const SITE_TYPING_DELAY_MS = 200
@@ -13,6 +13,7 @@ const SITE_TYPING_DELAY_MS = 200
 export function useSaveTargets(
   site: string | null,
   chooseTarget: (choose: (current: string | null) => string | null) => void,
+  preferredProvider?: ProviderKind,
 ) {
   const [targets, setTargets] = useState<SaveTarget[] | null>(null)
   const [unsupported, setUnsupported] = useState<VaultInfo[]>([])
@@ -33,11 +34,20 @@ export function useSaveTargets(
             setLooked(true)
             setTargets(result.targets)
             setUnsupported(result.unsupported)
-            chooseTarget((current) =>
-              result.targets.some((candidate) => candidate.id === current)
-                ? current
-                : result.defaultTarget,
-            )
+            chooseTarget((current) => {
+              if (result.targets.some((target) => target.id === current))
+                return current
+              // Prefer the configured destination within the tab the user opened Add from.
+              const preferred = result.targets.filter(
+                (target) => target.kind === preferredProvider,
+              )
+              if (
+                preferred.length &&
+                !preferred.some((target) => target.id === result.defaultTarget)
+              )
+                return preferred[0]?.id ?? null
+              return result.defaultTarget
+            })
           },
           (error) => {
             if (!active) return
@@ -55,7 +65,7 @@ export function useSaveTargets(
       active = false
       clearTimeout(timer)
     }
-  }, [site, chooseTarget])
+  }, [site, chooseTarget, preferredProvider])
 
   return { targets, unsupported, looked }
 }

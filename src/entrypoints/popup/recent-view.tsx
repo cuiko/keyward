@@ -8,7 +8,7 @@ import { useAction } from "@/hooks/use-action"
 import { useBackgroundQuery } from "@/hooks/use-background-query"
 import { t } from "@/lib/i18n"
 import { onVaultLock } from "@/lib/popup-session"
-import { BackHeader, openOptions } from "./header"
+import { BackHeader, useOpenOptions } from "./header"
 import { RetryLoad } from "./retry-load"
 import type { View } from "./views"
 
@@ -19,6 +19,7 @@ export function RecentView({
   onBack: () => void
   onNavigate: (view: View) => void
 }) {
+  const openOptions = useOpenOptions()
   const { data, error, reload, update } = useBackgroundQuery(
     "popup.recent",
     { action: "list" },

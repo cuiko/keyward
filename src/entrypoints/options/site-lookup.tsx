@@ -35,6 +35,7 @@ import {
   tiedPatterns,
 } from "@/lib/site-rules"
 import { cn } from "@/lib/utils"
+import { inPanel } from "./navigation"
 import { FieldFixSwitch, SavedFields, useFieldGroups } from "./saved-fields"
 import {
   effectiveValueName,
@@ -296,7 +297,11 @@ export function SiteLookup({
                 }
               }}
               onChange={(event) => setInput(event.target.value)}
-              placeholder={t("options.sites.lookup.placeholder")}
+              placeholder={t(
+                inPanel
+                  ? "options.sites.lookup.label"
+                  : "options.sites.lookup.placeholder",
+              )}
               autoComplete="off"
               spellCheck={false}
               aria-invalid={invalid || undefined}

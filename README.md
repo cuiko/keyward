@@ -43,6 +43,8 @@ After a reload, focus the same field in the same tab to reuse a generated userna
 
 ## Working with logins
 
+Choose **Popup** (default) or **Side panel** under **Settings → General → Toolbar icon opens**. The panel follows the active tab in its own window. Settings open inside the panel. Use Back to return to your list or tool. In a wide panel, select an item to open it beside the list. Drag the divider to resize the panes or double-click it to reset. Switching back to **Popup** closes Keyward’s open panels.
+
 In an unlocked Bitwarden account, choose **Add item** to save a card, identity or existing SSH key. Supply the public key and fingerprint separately if needed. The popup keeps unsaved structured fields in memory only. Save before switching item types or closing the popup.
 
 See [Bitwarden folders, advanced search and feature coverage](BITWARDEN.md) for examples and current limits.
@@ -50,7 +52,7 @@ See [Bitwarden folders, advanced search and feature coverage](BITWARDEN.md) for 
 The **Last used** history icon beside a username identifies the account for the current tab’s multi-step sign-in for up to five minutes. Otherwise it shows the last fill for that hostname from per-site ranking or, if available, the recent fills list. Both history settings are optional. This badge does not confirm a successful sign-in.
 
 
-- Press **Ctrl+Shift+Y** (Control on Mac) to search across vaults. Search Passwords by website.
+- Press **Ctrl+Shift+Y** (Control on Mac) to search across vaults. In Passwords, type a website to look it up or filter the current site’s logins by username, email or nickname.
 - In **This site**, when the same username appears once in each of several vaults, choose **Compare passwords**. Matching copies collapse until you expand them. Different passwords stay visible. Right-click a login to pin it.
 - Open login details to add a local nickname, color or up to three shortcut URLs. Shortcuts leave matching unchanged. Google and GitHub logins can also link to passkey setup.
 - Choose **Change password** in login details. In the tab that opens, select the current login, generate a password in the new-password field and submit the form. Confirm the update in Keyward after the site accepts it.

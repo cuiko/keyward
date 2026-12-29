@@ -8,6 +8,11 @@ export interface GeneratorPreview {
   base: GeneratorOptions
   draft: GeneratorOptions
 }
+
+/** The item shown beside a live list, shared by rows and the detail header. */
+export const PanelSelection = createContext<string | null>(null)
+export const SiteHeadingHost = createContext<string | undefined>(undefined)
+
 export const PreviewContext =
   createContext<RefObject<GeneratorPreview | null> | null>(null)
 

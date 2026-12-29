@@ -11,6 +11,7 @@ import type {
   VaultGroups,
   VaultInfo,
 } from "@/lib/providers/types"
+import type { ToolbarMode } from "@/lib/side-panel"
 import type { RecentFill } from "../recent-fills"
 
 export interface VaultView extends VaultInfo {
@@ -85,6 +86,7 @@ interface PageInfo {
 }
 
 export type PopupApi = {
+  "options.toolbarMode": { payload: { mode: ToolbarMode }; result: null }
   "popup.loginHint": {
     payload: { origin: string; choice?: LoginMethod | "off" | "clear" }
     result: MethodHint | null
@@ -94,7 +96,11 @@ export type PopupApi = {
      * A lock check asks only for vault status, without reading items or resetting idle timers. A
      * form that only names the page asks for no vaults; an older background sends them all the same.
      */
-    payload: null | { statusOnly: true } | { pageOnly: true }
+    payload:
+      | null
+      | { statusOnly: true }
+      | { pageOnly: true }
+      | { deferCodes: true }
     result: { page: PageInfo | null; vaults: VaultView[] }
   }
   "popup.resume": { payload: { host: string }; result: null }

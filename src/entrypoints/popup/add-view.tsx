@@ -25,7 +25,11 @@ import { Textarea } from "@/components/ui/textarea"
 import { useAction } from "@/hooks/use-action"
 import { useBackgroundQuery } from "@/hooks/use-background-query"
 import { t } from "@/lib/i18n"
-import type { CustomField, NewLoginDetails } from "@/lib/providers/types"
+import type {
+  CustomField,
+  NewLoginDetails,
+  ProviderKind,
+} from "@/lib/providers/types"
 import {
   hostOfSavedUri,
   isLoopbackHost,
@@ -191,6 +195,7 @@ function AddLoginForm({
   onDone,
   onLocked,
   vaultId: initialVault,
+  preferredProvider,
   folderId: initialFolder,
 }: {
   hidden: boolean
@@ -198,6 +203,7 @@ function AddLoginForm({
   /** The vault chosen for the login locked. */
   onLocked: () => void
   vaultId?: string
+  preferredProvider?: ProviderKind
   folderId?: string
 }) {
   // An explicitly cleared website must stay empty when the page or draft loads.
@@ -325,6 +331,7 @@ function AddLoginForm({
   const { targets, unsupported, looked } = useSaveTargets(
     draftLoaded && pageSite !== null ? site : null,
     chooseTarget,
+    preferredProvider,
   )
 
   const save = async () => {
@@ -506,6 +513,7 @@ export function AddView({
   onBack,
   onDone,
   vaultId,
+  preferredProvider,
   folderId,
   startWithNote,
   startRecord,
@@ -513,6 +521,7 @@ export function AddView({
   onBack: () => void
   onDone: () => void
   vaultId?: string
+  preferredProvider?: ProviderKind
   folderId?: string
   startWithNote?: boolean
   startRecord?: RecordKind
@@ -593,6 +602,7 @@ export function AddView({
           onDone={onDone}
           onLocked={showNote ? renewLoginForm : onDone}
           vaultId={vaultId}
+          preferredProvider={preferredProvider}
           folderId={folderId}
         />
       )}

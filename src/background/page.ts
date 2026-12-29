@@ -6,13 +6,18 @@ export function webPage(url: string | undefined): URL | null {
   return isWebUrl(url) ? parseUrl(url) : null
 }
 
-/** The active tab of the last focused browser window, ignoring popup windows of the extension. */
-export async function activeTab(): Promise<Browser.tabs.Tab | undefined> {
-  const window = await browser.windows
-    .getLastFocused({ windowTypes: ["normal"] })
-    .catch(() => null)
-  if (window?.id === undefined) return undefined
-  const [tab] = await browser.tabs.query({ active: true, windowId: window.id })
+/** Panels follow their own window. Other views follow the last focused normal window. */
+export async function activeTab(
+  windowId?: number,
+): Promise<Browser.tabs.Tab | undefined> {
+  if (windowId === undefined) {
+    const window = await browser.windows
+      .getLastFocused({ windowTypes: ["normal"] })
+      .catch(() => null)
+    windowId = window?.id
+  }
+  if (windowId === undefined) return undefined
+  const [tab] = await browser.tabs.query({ active: true, windowId })
   return tab
 }
 

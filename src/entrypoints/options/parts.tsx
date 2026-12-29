@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
+import { inPanel } from "./navigation"
 
 export function PageHeader({
   title,
@@ -25,7 +26,7 @@ export function PageHeader({
   description?: string
 }) {
   return (
-    <header className="flex flex-col gap-1.5">
+    <header className={inPanel ? "sr-only" : "flex flex-col gap-1.5"}>
       <h1 className="text-2xl leading-8 font-semibold tracking-tight">
         {title}
       </h1>
@@ -90,11 +91,11 @@ export function Option({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t px-5 py-4 first:border-t-0",
+        "flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t px-5 py-4 first:border-t-0 max-sm:gap-x-3 max-sm:px-4 max-sm:has-[>[data-slot=switch]]:flex-nowrap",
         className,
       )}
     >
-      <div className="flex min-w-0 shrink grow basis-[260px] flex-col gap-0.5">
+      <div className="flex min-w-0 shrink grow basis-[260px] flex-col gap-0.5 [overflow-wrap:anywhere]">
         <span className="text-sm font-medium">{name}</span>
         {description && (
           <span className="text-[0.8125rem] leading-5 text-muted-foreground">
@@ -170,7 +171,7 @@ export function Segmented<T extends string>({
         const option = options.find(([optionValue]) => optionValue === chosen)
         if (option) onChange(option[0])
       }}
-      className={cn(segmentTrack, "max-w-full min-w-0")}
+      className={cn(segmentTrack, "max-w-full min-w-0 max-sm:w-full")}
     >
       {/* Before the options, so they paint over it. */}
       {pressedBox && (
@@ -187,7 +188,7 @@ export function Segmented<T extends string>({
           data-value={optionValue}
           className={cn(
             segmentItem,
-            "shrink aria-pressed:border-transparent aria-pressed:bg-transparent",
+            "shrink max-sm:grow max-[380px]:px-1.5 max-[380px]:text-xs aria-pressed:border-transparent aria-pressed:bg-transparent",
           )}
         >
           {text}

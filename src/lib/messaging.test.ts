@@ -12,7 +12,10 @@ function popupSender(): Browser.runtime.MessageSender {
 }
 
 /** Delivers a message as Chrome would and collects what the background answers. */
-async function deliver(message: unknown): Promise<unknown[]> {
+async function deliver(
+  message: unknown,
+  sender = popupSender(),
+): Promise<unknown[]> {
   const replies: unknown[] = []
   let answered: () => void = () => {}
   const reply = new Promise<void>((resolve) => {
@@ -20,7 +23,7 @@ async function deliver(message: unknown): Promise<unknown[]> {
   })
   const results = await fakeBrowser.runtime.onMessage.trigger(
     message,
-    popupSender(),
+    sender,
     (response: unknown) => {
       replies.push(response)
       answered()
@@ -40,6 +43,38 @@ describe("serveRequests", () => {
       },
       () => "internal",
     )
+  })
+
+  it("accepts a window ID only from the packaged panel and never falls back to a different window", async () => {
+    fakeBrowser.reset()
+    const handle = vi.fn(() => "ok")
+    serveRequests<Api>(
+      {
+        "test.echo": { allow: ["popup"], handle },
+      },
+      () => "internal",
+    )
+    const panel = {
+      ...popupSender(),
+      url: browser.runtime.getURL("/sidepanel.html"),
+    }
+    const msg = { keyward: 1, type: "test.echo", payload: { text: "test" } }
+    await deliver({ ...msg, panelWindowId: 4 }, panel)
+    expect(handle).toHaveBeenCalledWith(
+      msg.payload,
+      expect.objectContaining({ panelWindowId: 4 }),
+    )
+    await deliver({ ...msg, panelWindowId: 9 }, popupSender())
+    expect(handle).toHaveBeenLastCalledWith(
+      msg.payload,
+      expect.not.objectContaining({ panelWindowId: 9 }),
+    )
+    for (const panelWindowId of [undefined, -1, 1.5, "4"]) {
+      expect(await deliver({ ...msg, panelWindowId }, panel)).toMatchObject([
+        { ok: false, code: "forbidden" },
+      ])
+    }
+    expect(handle).toHaveBeenCalledTimes(2)
   })
 
   it("answers a request it knows", async () => {

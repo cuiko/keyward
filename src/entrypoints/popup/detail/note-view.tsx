@@ -10,6 +10,7 @@ import {
 } from "@/components/keyward/notify"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useBackgroundQuery } from "@/hooks/use-background-query"
+import { useDelayedNotice } from "@/hooks/use-delayed-notice"
 import { t } from "@/lib/i18n"
 import type { NoteSummary, VaultInfo } from "@/lib/providers/types"
 import { recordDetails } from "../record-fields"
@@ -25,10 +26,9 @@ import {
 import {
   AttachmentsSection,
   CustomFieldsSection,
-  ItemDetailHeader,
+  ItemDetail,
   ItemInfoSection,
   ItemLifecycleActions,
-  ItemTitle,
   TrashedFallbackSection,
 } from "./item-detail"
 
@@ -87,119 +87,113 @@ export function NoteView({
   )
   const canTransfer = (transferInfo?.targets.length ?? 0) > 0
 
+  const slow = useDelayedNotice(!details && !loadError, 150)
   const name = details?.name || note.name
   const text = details?.text ?? ""
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <ItemDetailHeader
-        title={
-          note.recordKind
-            ? t(`popup.record.${note.recordKind}`)
-            : t("popup.note.title")
-        }
-        vaultId={vault.id}
-        itemId={note.id}
-        details={details}
-        onFavoriteChange={(favorite) =>
-          updateDetails((current) => ({ ...current, favorite }))
-        }
-        onBack={onBack}
-        onDone={onDone}
-        onEdit={onEdit}
-        name={name}
-        onDelete={!trashed && !archived ? remove : undefined}
-        onTransfer={canTransfer ? onTransfer : undefined}
-      />
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
-        <ItemTitle
-          icon={<NoteIcon kind={note.recordKind} />}
-          name={name}
-          vault={vault}
-        />
-        {!details && !loadError && (
-          <div role="status" className="flex flex-col gap-1.5">
-            <span className="sr-only">{t("common.loading")}</span>
-            <Skeleton className="h-3 w-16" />
-            <Skeleton className="h-20 w-full rounded-xl" />
-          </div>
-        )}
-        {details && (
-          <div className="flex flex-col gap-3">
-            {details.restricted && (
-              <p className="text-sm text-muted-foreground">
-                {t("popup.record.restricted")}
-              </p>
-            )}
-            {details.withheld && !details.restricted && (
-              <Section>
-                <RepromptForm
-                  vaultId={vault.id}
-                  itemId={note.id}
-                  hint={t("popup.detail.withheld")}
-                  onPassed={reload}
-                />
-              </Section>
-            )}
-            {details.record && (
-              <CustomFieldsSection
-                fields={recordDetails(details.record)}
-                title={t(`popup.record.${details.record.kind}`)}
+    <ItemDetail
+      icon={<NoteIcon kind={note.recordKind} />}
+      title={
+        note.recordKind
+          ? t(`popup.record.${note.recordKind}`)
+          : t("popup.note.title")
+      }
+      vault={vault}
+      itemId={note.id}
+      details={details}
+      onFavoriteChange={(favorite) =>
+        updateDetails((current) => ({ ...current, favorite }))
+      }
+      onBack={onBack}
+      onDone={onDone}
+      onEdit={onEdit}
+      name={name}
+      onDelete={!trashed && !archived ? remove : undefined}
+      onTransfer={canTransfer ? onTransfer : undefined}
+    >
+      {slow && (
+        <div role="status" className="flex flex-col gap-1.5">
+          <span className="sr-only">{t("common.loading")}</span>
+          <Skeleton className="h-3 w-16" />
+          <Skeleton className="h-20 w-full rounded-xl" />
+        </div>
+      )}
+      {details && (
+        <div className="flex flex-col gap-3">
+          {details.restricted && (
+            <p className="text-sm text-muted-foreground">
+              {t("popup.record.restricted")}
+            </p>
+          )}
+          {details.withheld && !details.restricted && (
+            <Section>
+              <RepromptForm
+                vaultId={vault.id}
+                itemId={note.id}
+                hint={t("popup.detail.withheld")}
+                onPassed={reload}
               />
-            )}
-            {text && (
-              <Section title={t("popup.note.content")} hideTitle>
-                <DetailRow
-                  actions={
-                    <CopyButton
-                      label={t("popup.note.copy")}
-                      copy={() => copyText(text, true)}
-                    />
-                  }
-                >
-                  <span className="leading-relaxed whitespace-pre-wrap">
-                    {text}
-                  </span>
-                </DetailRow>
-              </Section>
-            )}
-            <CustomFieldsSection fields={details.customFields ?? []} />
-            <AttachmentsSection files={details.attachments} />
-            <ItemInfoSection
-              location={details.location}
-              modified={details.modified}
-              created={details.created}
-            >
-              {trashed?.deletedAt !== undefined && (
-                <InfoRow label={t("popup.detail.deleted")}>
-                  {formatDate(trashed.deletedAt)}
-                </InfoRow>
-              )}
-              {archived?.archivedAt !== undefined && (
-                <InfoRow label={t("popup.detail.archived")}>
-                  {formatDate(archived.archivedAt)}
-                </InfoRow>
-              )}
-            </ItemInfoSection>
-            <ItemLifecycleActions
-              vaultId={vault.id}
-              itemId={note.id}
-              name={name}
-              trashed={trashed}
-              archived={archived}
-              onDone={onDone}
+            </Section>
+          )}
+          {details.record && (
+            <CustomFieldsSection
+              fields={recordDetails(details.record)}
+              title={t(`popup.record.${details.record.kind}`)}
             />
-          </div>
-        )}
-        {!details && Boolean(loadError) && trashed && (
-          <TrashedFallbackSection
-            vault={vault}
+          )}
+          {text && (
+            <Section title={t("popup.note.content")} hideTitle>
+              <DetailRow
+                actions={
+                  <CopyButton
+                    label={t("popup.note.copy")}
+                    copy={() => copyText(text, true)}
+                  />
+                }
+              >
+                <span className="leading-relaxed whitespace-pre-wrap">
+                  {text}
+                </span>
+              </DetailRow>
+            </Section>
+          )}
+          <CustomFieldsSection fields={details.customFields ?? []} />
+          <AttachmentsSection files={details.attachments} />
+          <ItemInfoSection
+            location={details.location}
+            modified={details.modified}
+            created={details.created}
+          >
+            {trashed?.deletedAt !== undefined && (
+              <InfoRow label={t("popup.detail.deleted")}>
+                {formatDate(trashed.deletedAt)}
+              </InfoRow>
+            )}
+            {archived?.archivedAt !== undefined && (
+              <InfoRow label={t("popup.detail.archived")}>
+                {formatDate(archived.archivedAt)}
+              </InfoRow>
+            )}
+          </ItemInfoSection>
+          <ItemLifecycleActions
+            vaultId={vault.id}
             itemId={note.id}
             name={name}
             trashed={trashed}
+            archived={archived}
             onDone={onDone}
           />
-        )}
-      </div>
-    </div>
+        </div>
+      )}
+      {!details && Boolean(loadError) && trashed && (
+        <TrashedFallbackSection
+          vault={vault}
+          itemId={note.id}
+          name={name}
+          trashed={trashed}
+          onDone={onDone}
+        />
+      )}
+    </ItemDetail>
   )
 }

@@ -1,4 +1,5 @@
 import { sendRequest } from "@/lib/messaging"
+import { panelWindowId } from "@/lib/side-panel"
 import type { AccountApi } from "./api/accounts"
 import type { ContentApi, ContentMessage } from "./api/content"
 import type { GeneratorApi } from "./api/generator"
@@ -50,7 +51,7 @@ export function callBackground<K extends keyof BackgroundApi & string>(
   type: K,
   payload: BackgroundApi[K]["payload"],
 ): Promise<BackgroundApi[K]["result"]> {
-  return sendRequest<BackgroundApi, K>(type, payload)
+  return sendRequest<BackgroundApi, K>(type, payload, panelWindowId)
 }
 
 export const CONTENT_MESSAGE = "keywardContent"

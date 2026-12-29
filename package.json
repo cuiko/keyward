@@ -17,7 +17,7 @@
     "format": "biome check --write src e2e",
     "test": "vitest run",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
-    "test:e2e:debug": "pnpm build:debug && KEYWARD_DEBUG=1 vitest run --config vitest.e2e.config.ts e2e/14-protocol.e2e.test.ts",
+    "test:e2e:debug": "pnpm build:debug && KEYWARD_DEBUG=1 vitest run --config vitest.e2e.config.ts e2e/14-protocol.e2e.test.ts e2e/18-side-panel.e2e.test.ts",
     "check": "pnpm lint && pnpm compile && pnpm test",
     "postinstall": "wxt prepare"
   },

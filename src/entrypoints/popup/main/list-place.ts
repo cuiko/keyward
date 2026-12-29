@@ -9,6 +9,8 @@ import type { LoadedLists } from "./use-main-lists"
  * writes to it as the user moves, so coming back from an item finds the list as it was.
  */
 export interface ListPlace {
+  /** Rebuild a mounted panel list after an item mutation or a jump to another folder. */
+  revision?: number
   tab: ProviderTab
   /** The list filter the user chose, or null while the site decides it. */
   itemFilter: ItemFilter | null

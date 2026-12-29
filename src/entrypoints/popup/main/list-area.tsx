@@ -1,13 +1,13 @@
-import { LockKeyholeIcon } from "lucide-react"
+import { GlobeIcon, LockKeyholeIcon, SearchXIcon } from "lucide-react"
 import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useMemo,
   useState,
 } from "react"
 import keywardIcon from "@/assets/icon.svg"
-import type { VaultView } from "@/background/api"
 import { vaultLabel } from "@/components/keyward/brand-icon"
 import { HeldContent } from "@/components/keyward/held-content"
 import { LoginListSkeleton } from "@/components/keyward/loading"
@@ -18,8 +18,8 @@ import { t } from "@/lib/i18n"
 import type { Settings } from "@/lib/settings"
 import { cn } from "@/lib/utils"
 import { ConnectCard, LockedVaultCard } from "../connect-card"
-import { openConnectPage, openOptions } from "../header"
-import { FolderCreatedContext } from "../navigation-context"
+import { openConnectPage, useOpenOptions } from "../header"
+import { FolderCreatedContext, PanelSelection } from "../navigation-context"
 import { RetryLoad } from "../retry-load"
 import { storedItemView, type View } from "../views"
 import { ItemBrowser } from "./all-items"
@@ -31,6 +31,7 @@ import {
   scopedFilters,
 } from "./group-filter"
 import type { ItemFilter } from "./item-list"
+import { listedItemKey } from "./list-place"
 import { SiteAccounts } from "./site-accounts"
 import type { MainListsState } from "./use-main-lists"
 import { useResultAnnouncement } from "./use-result-announcement"
@@ -43,11 +44,11 @@ function EmptyState({
   children,
 }: {
   text?: string
-  icon?: "brand" | "locked"
+  icon?: "brand" | "locked" | "site" | "search"
   children?: ReactNode
 }) {
   return (
-    <div className="flex min-h-full flex-col items-stretch justify-center gap-4 px-4 py-6 text-center">
+    <div className="mx-auto flex min-h-full w-full max-w-md flex-col items-stretch justify-center gap-4 px-4 pt-6 pb-[clamp(1.5rem,12vh,8rem)] text-center">
       {icon === "brand" && (
         <img
           src={keywardIcon}
@@ -61,6 +62,18 @@ function EmptyState({
         <LockKeyholeIcon
           aria-hidden="true"
           className="size-8 self-center text-brand-ink"
+        />
+      )}
+      {icon === "site" && (
+        <GlobeIcon
+          aria-hidden="true"
+          className="size-8 self-center text-muted-foreground"
+        />
+      )}
+      {icon === "search" && (
+        <SearchXIcon
+          aria-hidden="true"
+          className="size-7 self-center text-muted-foreground"
         />
       )}
       {text && (
@@ -77,6 +90,7 @@ function EmptyState({
  * pointer.
  */
 function NoVault({ onNavigate }: { onNavigate: (view: View) => void }) {
+  const openOptions = useOpenOptions()
   const passwords = usePasswordsAvailability()
   if (!passwords) return <EmptyState icon="brand" />
   return (
@@ -125,7 +139,7 @@ function useListedResults(lists: MainListsState) {
 
 function emptyListMessage({ search, page }: MainListsState): string {
   if (search) return t("popup.main.noMatches")
-  if (page) return t("popup.main.noLogins", { host: page.host })
+  if (page) return t("popup.main.noLoginsHere")
   return t("popup.main.notWebPage")
 }
 
@@ -203,6 +217,7 @@ function ReadyList({
   onSearchFoldsChange: (folds: ReadonlySet<string>) => void
 }) {
   const { filterable, activeFilters } = lists
+  const selected = useContext(PanelSelection)
   const changeScope = useCallback(
     (filters: AccountFilters) => {
       if (scrollElement.current) scrollElement.current.scrollTop = 0
@@ -247,67 +262,73 @@ function ReadyList({
       }
     />
   ))
-  const vaultGroup = (vault: VaultView) => (
-    <VaultGroup
-      key={vault.id}
-      vault={{
-        ...vault,
-        groups:
-          filterable.find((entry) => entry.id === vault.id)?.groups ??
-          vault.groups,
-      }}
-      grouped={lists.listed.length > 1}
-      nameFirst={Boolean(search) && vault.kind !== "apple"}
-      density={density}
-      scrollElement={scrollElement}
-      open={!(search ? searchFolds : foldedSiteVaults).has(vault.id)}
-      onOpenChange={(open) => {
-        if (!search) return onFoldSiteVault(vault.id, open)
-        const next = new Set(searchFolds)
-        if (open) next.delete(vault.id)
-        else next.add(vault.id)
-        onSearchFoldsChange(next)
-      }}
-      lockShown={lockEach}
-      onNavigate={onNavigate}
-      onLocked={lists.load}
-      onOpen={(login) => onNavigate({ name: "detail", vault, login })}
-      onOpenNote={(note) => onNavigate({ name: "note", vault, note })}
+  const folded = search ? searchFolds : foldedSiteVaults
+  const siteAccounts = (
+    <SiteAccounts
+      views={lists.listed}
+      host={search ? undefined : lists.page?.host}
+      render={(vault) => (
+        <VaultGroup
+          key={vault.id}
+          vault={{
+            ...vault,
+            groups:
+              filterable.find((entry) => entry.id === vault.id)?.groups ??
+              vault.groups,
+          }}
+          grouped={lists.listed.length > 1}
+          nameFirst={Boolean(search) && vault.kind !== "apple"}
+          density={density}
+          scrollElement={scrollElement}
+          open={!folded.has(vault.id)}
+          onOpenChange={(open) => {
+            if (
+              !open &&
+              selected &&
+              [...vault.logins, ...(vault.notes ?? [])].some(
+                (item) => listedItemKey(vault.id, item.id) === selected,
+              )
+            )
+              onNavigate({ name: "main" })
+            if (!search) return onFoldSiteVault(vault.id, open)
+            const next = new Set(searchFolds)
+            if (open) next.delete(vault.id)
+            else next.add(vault.id)
+            onSearchFoldsChange(next)
+          }}
+          lockShown={lockEach}
+          onNavigate={onNavigate}
+          onLocked={lists.load}
+          onOpen={(login) => onNavigate({ name: "detail", vault, login })}
+          onOpenNote={(note) => onNavigate({ name: "note", vault, note })}
+        />
+      )}
     />
   )
-  if (choosing && !lists.anyVaultReady && !lists.listed.length)
-    return (
-      <section className="flex min-h-full flex-col justify-center gap-5 px-4 py-6">
-        <h2 className="flex flex-col items-center gap-3 text-base font-semibold">
-          <LockKeyholeIcon
-            className="size-8 text-brand-ink"
-            aria-hidden="true"
-          />
-          {t("popup.main.unlockTitle")}
-        </h2>
-        <div className="flex flex-col gap-1">{lockedCards}</div>
-      </section>
-    )
   const pickerRow = accountPicker && (
     <div className="flex min-h-12 items-center justify-end pr-5 pl-4">
       {accountPicker}
     </div>
   )
-  // The cards start where the list would. With no vault open they take the middle of the view.
-  if (
-    lists.anyVaultReady &&
-    !lists.listed.length &&
-    !lists.shownReady &&
-    lists.locked.length
-  )
+  if (!lists.scopeReady && !lists.listed.length && lockedCards.length) {
     return (
-      <>
+      <section className="flex min-h-full flex-col">
         {pickerRow}
-        <LockedCards className={pickerRow ? undefined : "pt-2"}>
-          {lockedCards}
-        </LockedCards>
-      </>
+        <div className="mx-auto w-full max-w-md px-5 pt-[clamp(1.5rem,10vh,6rem)] pb-6">
+          <h2 className="mb-5 flex items-center gap-2.5 text-lg font-semibold tracking-tight">
+            <LockKeyholeIcon
+              className="size-5 text-brand-ink"
+              aria-hidden="true"
+            />
+            {t("popup.main.unlockTitle")}
+          </h2>
+          <div className="divide-y divide-border/70 overflow-hidden rounded-xl border bg-muted/20 [&>button]:rounded-none [&>button]:px-4 [&>button]:py-3.5 [&>button]:focus-visible:ring-inset">
+            {lockedCards}
+          </div>
+        </div>
+      </section>
     )
+  }
   // A failed account must not silently disappear from All accounts or look empty.
   const failures = lists.failedAccounts
   const retry = (lists.libraryFailed || failures.length > 0) && (
@@ -358,11 +379,7 @@ function ReadyList({
               onChanged={lists.load}
               site={
                 lists.listed.length ? (
-                  <SiteAccounts
-                    views={lists.listed}
-                    host={search ? undefined : lists.page?.host}
-                    render={vaultGroup}
-                  />
+                  siteAccounts
                 ) : (
                   <p className="px-6 py-1.5 text-xs text-muted-foreground">
                     {t("popup.main.noLoginsHere")}
@@ -414,7 +431,7 @@ function ReadyList({
         <SiteResults
           lists={lists}
           lockedCards={lockedCards}
-          vaultGroup={vaultGroup}
+          siteAccounts={siteAccounts}
         />
       ) : (
         <LockedCards>{lockedCards}</LockedCards>
@@ -426,40 +443,28 @@ function ReadyList({
 function SiteResults({
   lists,
   lockedCards,
-  vaultGroup,
+  siteAccounts,
 }: {
   lists: MainListsState
   lockedCards: ReactNode[]
-  vaultGroup: (vault: VaultView) => ReactNode
+  siteAccounts: ReactNode
 }) {
   if (!lists.listed.length) {
+    const emptyIcon = lists.search ? "search" : "site"
     return (
       <EmptyState
-        icon={lists.anyVaultReady ? undefined : "locked"}
+        icon={lists.anyVaultReady ? emptyIcon : "locked"}
         text={lists.shownReady ? emptyListMessage(lists) : undefined}
       >
         {lockedCards}
-        {lists.appleSearchHint && (
-          <p className="text-xs text-muted-foreground">
-            {t("popup.main.appleSearchHint")}
-          </p>
-        )}
       </EmptyState>
     )
   }
 
   return (
     <div>
-      <SiteAccounts
-        views={lists.listed}
-        host={lists.search ? undefined : lists.page?.host}
-        render={vaultGroup}
-      />
-      {lists.appleSearchHint && (
-        <p className="px-6 pt-2 pb-1 text-xs text-muted-foreground">
-          {t("popup.main.appleSearchHint")}
-        </p>
-      )}
+      {siteAccounts}
+
       {lockedCards.length > 0 && (
         <LockedCards className="pt-3 pb-2">{lockedCards}</LockedCards>
       )}

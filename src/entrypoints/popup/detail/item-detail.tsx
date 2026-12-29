@@ -11,7 +11,7 @@ import type {
 import { cn } from "@/lib/utils"
 import { BackHeader } from "../header"
 import type { GroupFilter } from "../main/group-filter"
-import { BrowseLocationContext } from "../navigation-context"
+import { BrowseLocationContext, PanelSelection } from "../navigation-context"
 import type { ArchiveInfo, TrashInfo } from "../views"
 import {
   ArchiveActions,
@@ -26,12 +26,13 @@ import {
 import { ItemActionsMenu } from "./item-actions-menu"
 
 /**
- * A login's or note's header: back, and the star and edit buttons once the details tell. A vault
- * that changes only a login's username and password still gets the edit button.
+ * Keep the item identity beside its actions in a wide panel. In a popup, the title scrolls with the fields.
  */
-export function ItemDetailHeader({
+export function ItemDetail({
+  children,
+  icon,
   title,
-  vaultId,
+  vault,
   itemId,
   details,
   onFavoriteChange,
@@ -42,8 +43,10 @@ export function ItemDetailHeader({
   onDelete,
   onTransfer,
 }: {
+  children: ReactNode
+  icon: ReactNode
   title: string
-  vaultId: string
+  vault: VaultInfo
   itemId: string
   details: {
     favorite?: boolean
@@ -59,11 +62,44 @@ export function ItemDetailHeader({
   onDelete?: () => Promise<boolean>
   onTransfer?: () => void
 }) {
-  return (
-    <BackHeader focusTitle title={title} onBack={onBack}>
+  const split = useContext(PanelSelection) !== null
+  const identity = (
+    <div
+      className={cn(
+        "flex min-w-0 items-start gap-3",
+        split &&
+          "flex-1 items-center gap-3.5 [&>span]:size-12 [&>span]:rounded-xl [&>span]:bg-muted [&>span]:text-lg",
+      )}
+    >
+      {icon}
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        <h2
+          className={cn(
+            "text-lg leading-6 font-semibold",
+            split && "truncate text-xl tracking-tight",
+          )}
+          title={name}
+        >
+          {name}
+        </h2>
+        <div className="mt-1 flex items-start gap-1.5 text-xs text-muted-foreground">
+          <span className="sr-only">{t("popup.detail.vault")}</span>
+          <BrandIcon kind={vault.kind} className="mt-px size-3.5" />
+          <span
+            className={split ? "truncate" : "min-w-0 text-balance"}
+            title={vaultLabel(vault)}
+          >
+            {vaultLabel(vault)}
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+  const actions = (
+    <>
       {details?.favorite !== undefined && (
         <FavoriteButton
-          vaultId={vaultId}
+          vaultId={vault.id}
           itemId={itemId}
           favorite={details.favorite}
           onChange={onFavoriteChange}
@@ -75,37 +111,36 @@ export function ItemDetailHeader({
         </IconButton>
       )}
       <ItemActionsMenu
-        vaultId={vaultId}
+        vaultId={vault.id}
         itemId={itemId}
         name={name}
         onDone={onDone}
         onTransfer={onTransfer}
         onDelete={details?.editable ? onDelete : undefined}
       />
-    </BackHeader>
+    </>
   )
-}
-
-/** Show the source alongside the item immediately, including while details load. */
-export function ItemTitle({
-  icon,
-  name,
-  vault,
-}: {
-  icon: ReactNode
-  name: string
-  vault: VaultInfo
-}) {
   return (
-    <div className="flex items-start gap-3">
-      {icon}
-      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        <h2 className="text-lg leading-6 font-semibold">{name}</h2>
-        <div className="mt-1 flex items-start gap-1.5 text-xs text-muted-foreground">
-          <span className="sr-only">{t("popup.detail.vault")}</span>
-          <BrandIcon kind={vault.kind} className="mt-px size-3.5" />
-          <span className="min-w-0 text-balance">{vaultLabel(vault)}</span>
+    <div className="flex min-h-0 flex-1 flex-col">
+      {split ? (
+        <div className="flex shrink-0 items-center gap-1 px-6 pb-2">
+          <h1 className="sr-only">{title}</h1>
+          {identity}
+          {actions}
         </div>
+      ) : (
+        <BackHeader focusTitle title={title} onBack={onBack}>
+          {actions}
+        </BackHeader>
+      )}
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4",
+          split && "gap-4 px-6 pb-6",
+        )}
+      >
+        {!split && identity}
+        {children}
       </div>
     </div>
   )

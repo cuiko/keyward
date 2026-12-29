@@ -1,5 +1,6 @@
 import type { HelperCheck } from "@/lib/providers/apple/helper-port"
 import type { AppleState } from "@/lib/providers/apple/helper-session"
+import type { CodeEntry } from "@/lib/providers/apple/listing"
 import type { CodeSecondStepMethod } from "@/lib/providers/bitwarden/auth"
 import type {
   AccountSummary,
@@ -17,6 +18,8 @@ import type {
 export type AccountApi = {
   /** Opens the toolbar popup from the welcome page, once a vault is connected. */
   "welcome.openPopup": { payload: null; result: null }
+  /** Metadata only, for the popup rows that have already appeared on the active page. */
+  "apple.codeAccounts": { payload: { url: string }; result: CodeEntry[] }
   "apple.state": { payload: null; result: AppleState }
   "apple.startPairing": { payload: { restart: boolean }; result: AppleState }
   /**

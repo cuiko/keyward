@@ -17,7 +17,7 @@ import {
 import { type ForwardingService, SERVICE_NAMES } from "@/lib/email-forwarding"
 import type { UsernameOptions, UsernameType } from "@/lib/generator"
 import { type MessageKey, t } from "@/lib/i18n"
-import { openOptions } from "../header"
+import { useOpenOptions } from "../header"
 
 const USERNAME_TYPES: [UsernameType, MessageKey][] = [
   ["word", "popup.generator.usernameType.word"],
@@ -156,6 +156,7 @@ function ForwardingAction({
   generating: boolean
   onGenerate: () => void
 }) {
+  const openOptions = useOpenOptions()
   const ready = services.includes(service)
   const available = SERVICE_NAMES.filter(([id]) => services.includes(id))
   const name = SERVICE_NAMES.find(([id]) => id === service)?.[1]

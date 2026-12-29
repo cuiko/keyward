@@ -1,5 +1,9 @@
 import { currentLanguage } from "@/lib/i18n"
 
+export const inPanel =
+  globalThis.window?.parent !== globalThis.window &&
+  new URLSearchParams(location.search).has("panel")
+
 /** The settings page shown, named by the address's hash, such as "vaults" or "onboard". */
 export function currentHash(): string {
   const page = location.hash.replace(/^#/, "").split("?")[0] ?? ""

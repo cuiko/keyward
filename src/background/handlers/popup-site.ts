@@ -1,5 +1,5 @@
 import { isLoginMethod, type MethodHint } from "@/lib/login-method"
-import type { Handlers } from "@/lib/messaging"
+import type { Handlers, Sender } from "@/lib/messaging"
 import { VaultError } from "@/lib/providers/types"
 import { updateSettings } from "@/lib/settings"
 import {
@@ -36,8 +36,9 @@ export function popupSiteHandlers(providers: Providers) {
   const pageLinkOf = async (
     vaultId: unknown,
     loginId: unknown,
+    sender: Sender,
   ): Promise<{ page: URL; loginHost: string } | null> => {
-    const { page } = await activePage()
+    const { page } = await activePage(sender)
     if (!page) return null
     const vault = namedVault(providers, vaultId)
     const id = requireText(loginId, "loginId")
@@ -57,8 +58,8 @@ export function popupSiteHandlers(providers: Providers) {
   return {
     "popup.loginHint": {
       allow: popupOnly,
-      handle: async ({ origin, choice }) => {
-        const { page } = await activePage()
+      handle: async ({ origin, choice }, sender) => {
+        const { page } = await activePage(sender)
         if (!page || origin !== page.origin)
           throw new VaultError("Page changed", "pageChanged")
         if (choice === undefined) return loginHint(origin)
@@ -74,13 +75,25 @@ export function popupSiteHandlers(providers: Providers) {
     },
     "popup.state": {
       allow: popupOnly,
-      handle: async (request) => {
+      handle: async (request, sender) => {
         if (request && "statusOnly" in request)
           return { page: null, vaults: await providers.loginsForPage(null) }
-        const { page, tabId } = await activePage()
+        const { page, tabId } = await activePage(sender)
         const pageOnly = request !== null && "pageOnly" in request
         const [vaults, paused] = await Promise.all([
-          pageOnly ? [] : providers.loginsForPage(page),
+          pageOnly
+            ? []
+            : providers.loginsForPage(
+                page,
+                request && "deferCodes" in request
+                  ? {
+                      withoutCodes: true,
+                      ...(sender.panelWindowId !== undefined && {
+                        passive: true,
+                      }),
+                    }
+                  : undefined,
+              ),
           page && tabId !== undefined && isPaused(tabId, page.hostname),
         ])
         return {
@@ -97,8 +110,8 @@ export function popupSiteHandlers(providers: Providers) {
     },
     "popup.resume": {
       allow: popupOnly,
-      handle: async ({ host }) => {
-        const { page, tabId } = await activePage()
+      handle: async ({ host }, sender) => {
+        const { page, tabId } = await activePage(sender)
         if (!page || tabId === undefined || page.hostname !== host)
           throw new VaultError("The page changed", "pageChanged")
         await pauseSite(tabId, page.hostname, "resume")
@@ -107,10 +120,13 @@ export function popupSiteHandlers(providers: Providers) {
     },
     "popup.pin": {
       allow: popupOnly,
-      handle: async ({ host, vaultId: vault, loginId: login, pinned }) => {
+      handle: async (
+        { host, vaultId: vault, loginId: login, pinned },
+        sender,
+      ) => {
         const vaultId = requireText(vault, "vaultId")
         const loginId = requireText(login, "loginId")
-        const { page } = await activePage()
+        const { page } = await activePage(sender)
         if (
           !page ||
           page.hostname !== host ||
@@ -143,8 +159,8 @@ export function popupSiteHandlers(providers: Providers) {
     },
     "popup.compareSite": {
       allow: popupOnly,
-      handle: async ({ host, username, entries }) => {
-        const { page } = await activePage()
+      handle: async ({ host, username, entries }, sender) => {
+        const { page } = await activePage(sender)
         const changed = () => new VaultError("Account changed", "pageChanged")
         if (
           !page ||
@@ -188,8 +204,8 @@ export function popupSiteHandlers(providers: Providers) {
     },
     "popup.pageLink": {
       allow: popupOnly,
-      handle: async ({ vaultId, loginId }) => {
-        const link = await pageLinkOf(vaultId, loginId)
+      handle: async ({ vaultId, loginId }, sender) => {
+        const link = await pageLinkOf(vaultId, loginId, sender)
         return link
           ? { pageHost: link.page.hostname, loginHost: link.loginHost }
           : null
@@ -197,8 +213,10 @@ export function popupSiteHandlers(providers: Providers) {
     },
     "popup.linkToPage": {
       allow: popupOnly,
-      handle: async ({ vaultId, loginId }) => {
-        const link = await pageLinkOf(vaultId, loginId)
+      handle: async ({ vaultId, loginId, pageHost }, sender) => {
+        const link = await pageLinkOf(vaultId, loginId, sender)
+        if (pageHost !== undefined && link?.page.hostname !== pageHost)
+          throw new VaultError("The page changed", "pageChanged")
         if (!link) return null
         const pair = [
           siteDomainOf(link.page.hostname),

@@ -150,6 +150,10 @@ socket.on("error", () => process.exit())
     return confirm
   }
 
+  notify(message: HelperMessage) {
+    for (const socket of this.sockets) socket.write(framed(message))
+  }
+
   disconnect(): void {
     for (const socket of this.sockets) socket.destroy()
   }

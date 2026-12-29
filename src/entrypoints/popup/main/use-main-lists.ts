@@ -14,9 +14,12 @@ import {
 import { isUnsupportedRequest } from "@/components/keyward/errors"
 import { notifyError } from "@/components/keyward/notify"
 import { useBackgroundQuery } from "@/hooks/use-background-query"
+import { onCodeChange } from "@/lib/popup-session"
+import { isCodeFor } from "@/lib/providers/apple/listing"
 import type { InactiveItem } from "@/lib/providers/types"
-import { searchMatcher } from "@/lib/search-text"
-import { isPoppedOut } from "../pop-out"
+import { loginMatcher, searchMatcher } from "@/lib/search-text"
+import { searchSite } from "@/lib/site"
+import { isSidePanel, isToolbarPopup, onPanelPageChange } from "../surface"
 import {
   type AccountFilters,
   NO_ACCOUNT_FILTERS,
@@ -53,6 +56,44 @@ function sameVaultsOpen(before: PopupState | null, after: PopupState | null) {
   })
 }
 
+/** Code availability can arrive after the logins. Never block the list or read a code here. */
+function useSiteVaults(state: PopupState | null) {
+  const vaults = state?.vaults ?? NO_VAULTS
+  const url = state?.page?.url ?? ""
+  const enabled =
+    !!url &&
+    vaults.some(
+      (vault) =>
+        vault.kind === "apple" &&
+        vault.status === "ready" &&
+        vault.logins.length,
+    )
+  const {
+    data: accounts,
+    reload,
+    error,
+  } = useBackgroundQuery("apple.codeAccounts", { url }, { enabled })
+  useEffect(() => {
+    return enabled ? onCodeChange(reload) : undefined
+  }, [enabled, reload])
+  return useMemo(() => {
+    if (!accounts || error) return vaults
+    return vaults.map((vault) =>
+      vault.kind !== "apple"
+        ? vault
+        : {
+            ...vault,
+            logins: vault.logins.map((login) => ({
+              ...login,
+              hasCode: accounts.some((account) =>
+                isCodeFor(account, login.username, login.host ?? ""),
+              ),
+            })),
+          },
+    )
+  }, [accounts, error, vaults])
+}
+
 /** The replies the lists are drawn from. */
 export interface LoadedLists {
   state: PopupState
@@ -60,16 +101,8 @@ export interface LoadedLists {
   reply: SearchReply | null
 }
 
-/**
- * Load page matches first. Only a visit to the library needs all the vault's items.
- */
-export function useMainLists({
-  query,
-  tab,
-  groupFilters,
-  itemFilter,
-  place,
-}: {
+/** Snapshot shared by the list loader and navigation for this render. */
+export interface MainListSource {
   /** Searches the whole vault while not empty; the page's logins show otherwise. */
   query: string
   tab: ProviderTab
@@ -77,16 +110,29 @@ export function useMainLists({
   itemFilter: ItemFilter | null
   /** Keeps the replies for the next visit. */
   place: ListPlace
-}) {
-  const [earlier] = useState(place.loaded)
-  const stateQuery = useBackgroundQuery("popup.state", null, {
-    initial: earlier?.state,
-    onError: notifyError,
-  })
+}
+
+/** Load page matches first. Only a visit to the library needs all the vault's items. */
+export function useMainLists({
+  query,
+  tab,
+  groupFilters,
+  itemFilter,
+  place,
+}: MainListSource) {
+  const [earlier] = useState(isSidePanel ? undefined : place.loaded)
+  const stateQuery = useBackgroundQuery(
+    "popup.state",
+    { deferCodes: true },
+    {
+      initial: earlier?.state,
+      onError: notifyError,
+    },
+  )
   const popupState = stateQuery.data
   // A combined popup can stay on This site or Passwords for its entire lifetime.
   // Once opened, keep the library ready for repeat visits until the vaults lock.
-  const pageVaults = popupState?.vaults ?? NO_VAULTS
+  const pageVaults = useSiteVaults(popupState)
   const hasReadyBitwarden = pageVaults.some(
     (vault) => vault.kind === "bitwarden" && vault.status === "ready",
   )
@@ -125,6 +171,7 @@ export function useMainLists({
     setReply(null)
     load()
   }, [load])
+  useEffect(() => onPanelPageChange(reloadState), [reloadState])
   const answersSearch =
     reply?.query === query.trim() &&
     reply.tab === tab &&
@@ -133,8 +180,29 @@ export function useMainLists({
     reply?.source === popupState ||
     (reply?.vaults && sameVaultsOpen(reply.source, popupState))
   const current = answersSearch && stillHolds ? reply : null
-  const results = current?.vaults ?? null
-  const searchFailed = current?.vaults === null
+  const text = query.trim()
+  const apple = pageVaults.find(
+    (vault) => vault.kind === "apple" && vault.status === "ready",
+  )
+  const localApple = apple && text && !searchSite(text) ? apple : undefined
+  const localOnly =
+    !!localApple &&
+    (tab === "apple" || !pageVaults.some((vault) => vault.kind === "bitwarden"))
+  const results = useMemo(() => {
+    const found = current?.vaults ?? null
+    if (!localApple || tab === "bitwarden") return found
+    const matches = {
+      ...localApple,
+      logins: localApple.logins.filter(loginMatcher(text)),
+    }
+    if (localOnly) return [matches]
+    return (
+      found?.map((vault) =>
+        vault.id === matches.id && vault.status === "ready" ? matches : vault,
+      ) ?? null
+    )
+  }, [current, localApple, localOnly, tab, text])
+  const searchFailed = !localOnly && current?.vaults === null
 
   const loadedItems = allItemsQuery.data
   const keepLoaded = useCallback(() => {
@@ -167,7 +235,7 @@ export function useMainLists({
       )
     }
     if (popupState.vaults.some(stale) || allItems?.some(stale)) {
-      if (!isPoppedOut || document.hasFocus()) load()
+      if (isToolbarPopup || isSidePanel || document.hasFocus()) load()
       return
     }
     // The popup dropped them at the signal, not knowing yet that every vault is as it was.
@@ -201,21 +269,22 @@ export function useMainLists({
   const lists = useMemo(
     () =>
       mainLists({
-        vaults: popupState?.vaults ?? NO_VAULTS,
+        vaults: pageVaults,
         results,
         allItems,
         query,
         tab,
         accountId: groupFilters.accountId,
       }),
-    [popupState, results, allItems, query, tab, groupFilters.accountId],
+    [pageVaults, results, allItems, query, tab, groupFilters.accountId],
   )
   const { search, browsing, filterable } = lists
 
   // On return, follow the active page and edits made in another window. Never poll an idle vault.
   useEffect(() => {
-    if (!isPoppedOut && (tab !== "apple" || !search)) return
-    const refresh = isPoppedOut ? load : reloadState
+    // The panel already follows page and vault changes. Refocusing it must not reset a live list.
+    if (isSidePanel || (isToolbarPopup && (tab !== "apple" || !search))) return
+    const refresh = isToolbarPopup ? reloadState : load
     window.addEventListener("focus", refresh)
     return () => window.removeEventListener("focus", refresh)
   }, [tab, search, load, reloadState])
@@ -223,39 +292,72 @@ export function useMainLists({
   const scope =
     lists.account?.id ??
     (lists.activeTab === "all" ? undefined : lists.activeTab)
-  const nativeLookup =
-    search.includes(".") &&
-    lists.activeTab !== "bitwarden" &&
-    popupState?.vaults.some(
-      (vault) => vault.kind === "apple" && vault.status === "ready",
+  const nativeLookup = !!apple && !localApple && lists.activeTab !== "bitwarden"
+  // A panel switching tabs needs new site rows but can reuse a live library search.
+  const searchSource =
+    isSidePanel &&
+    current?.vaults &&
+    current.source?.vaults.every(
+      (vault, index) =>
+        vault.syncVersion === popupState?.vaults[index]?.syncVersion,
     )
+      ? current.source
+      : popupState
   useEffect(() => {
-    if (!search) return setReply(null)
+    if (!search || localOnly) return setReply(null)
     const request = {
       query: search,
-      source: popupState,
+      source: searchSource,
       tab,
       accountId: groupFilters.accountId,
     }
-    let stale = false
+    let version = 0
+    let displayed: VaultView[] | undefined
+    const run = async () => {
+      const id = ++version
+      try {
+        const previous = displayed
+        const found = await callBackground("popup.search", {
+          query: search,
+          scope: previous ? "apple" : scope,
+        })
+        if (id !== version) return
+        // A code change only affects the Apple rows of an existing search.
+        displayed = previous
+          ? previous.flatMap((vault) =>
+              vault.kind === "apple" ? found : [vault],
+            )
+          : found
+        setReply({ ...request, vaults: displayed })
+      } catch (error) {
+        if (id !== version) return
+        setReply({ ...request, vaults: null })
+        notifyError(error)
+      }
+    }
     const timer = setTimeout(
-      () => {
-        callBackground("popup.search", { query: search, scope }).then(
-          (found) => !stale && setReply({ ...request, vaults: found }),
-          (error) => {
-            if (stale) return
-            setReply({ ...request, vaults: null })
-            notifyError(error)
-          },
-        )
-      },
+      run,
       nativeLookup ? NATIVE_SEARCH_DELAY_MS : LOCAL_SEARCH_DELAY_MS,
     )
+    const stop = nativeLookup
+      ? onCodeChange(() => {
+          if (version) void run()
+        })
+      : undefined
     return () => {
-      stale = true
+      version++
       clearTimeout(timer)
+      stop?.()
     }
-  }, [search, popupState, tab, groupFilters.accountId, scope, nativeLookup])
+  }, [
+    search,
+    searchSource,
+    tab,
+    groupFilters.accountId,
+    scope,
+    nativeLookup,
+    localOnly,
+  ])
 
   // An old popup session can still carry per-account filters from before the account picker.
   const activeFilters =
@@ -304,7 +406,9 @@ export function useMainLists({
     filters,
     offersSite && lists.siteItemCount > 0,
   )
-  const loading = popupState === null
+  const loading =
+    popupState === null ||
+    (isSidePanel && (stateQuery.pending || stateQuery.error !== null))
   const waitingForItems = browsing && allItems === null
   const libraryFailed =
     browsing &&
@@ -321,7 +425,7 @@ export function useMainLists({
     loading,
     /** A request failed and its toast shows; the list stops waiting for it. */
     failed: stateQuery.error !== null || searchFailed,
-    page: popupState?.page ?? null,
+    page: loading ? null : (popupState?.page ?? null),
     vaults: pageVaults,
     hasReadyBitwarden,
     prepareLibrary,

@@ -23,7 +23,7 @@ import {
   withSiteEntries,
 } from "@/lib/site-rules"
 import { PreviewContext } from "../navigation-context"
-import { isPoppedOut } from "../pop-out"
+import { isPoppedOut, onPanelPageChange } from "../surface"
 
 type ProfileState = { saved: PasswordProfile; draft?: GeneratorOptions }
 
@@ -84,8 +84,10 @@ export function usePasswordProfile() {
     }
     refresh()
     // An independent generator window can outlive the page it was opened for.
+    const stop = onPanelPageChange(refresh)
     if (isPoppedOut) window.addEventListener("focus", refresh)
     return () => {
+      stop?.()
       generation++
       window.removeEventListener("focus", refresh)
     }

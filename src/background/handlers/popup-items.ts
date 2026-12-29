@@ -9,6 +9,7 @@ import type { PasskeyPrompt } from "../passkey-prompt"
 import { takeRequestedView } from "../popup-window"
 import type { Providers } from "../providers"
 import { recentFills } from "../recent-fills"
+import { configureToolbar } from "../toolbar-mode"
 import { namedVault } from "./capabilities"
 import { popupLoginHandlers } from "./popup-logins"
 import { popupOrganizationHandlers } from "./popup-organization"
@@ -52,6 +53,15 @@ export function popupItemHandlers(
             return vault ? [{ ...item, vault }] : []
           }),
         }
+      },
+    },
+    "options.toolbarMode": {
+      allow: ["options"],
+      handle: async ({ mode }) => {
+        if (mode !== "popup" && mode !== "sidePanel")
+          throw new VaultError("Unknown toolbar mode", "invalidInput")
+        await configureToolbar(mode)
+        return null
       },
     },
     "popup.takeView": {

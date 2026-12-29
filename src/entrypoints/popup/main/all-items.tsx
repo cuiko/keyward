@@ -3,12 +3,12 @@ import {
   type ReactNode,
   type RefObject,
   useContext,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useState,
 } from "react"
 import type { VaultView } from "@/background/api"
-import { SiteIcon } from "@/components/keyward/site-icon"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -27,6 +27,7 @@ import type {
 } from "@/lib/providers/types"
 import type { Settings } from "@/lib/settings"
 import { RECORD_KINDS } from "@/lib/vault-record"
+import { PanelSelection } from "../navigation-context"
 import type { View } from "../views"
 import { FolderActions, type FolderView } from "./folder-view"
 import {
@@ -38,6 +39,7 @@ import {
   validFilter,
 } from "./group-filter"
 import { type ItemFilter, type ItemKind, rowsOf } from "./item-list"
+import { listedItemKey } from "./list-place"
 import { LockVaultButton } from "./lock-vault"
 import { useResultAnnouncement } from "./use-result-announcement"
 import { VirtualRows } from "./virtual-rows"
@@ -180,6 +182,21 @@ export function ItemBrowser({
       byCollection,
     ],
   )
+  // Folding a branch or removing its last match also closes that item's detail pane.
+  const selected = useContext(PanelSelection)
+  const leaveDetail = useEffectEvent(() => onNavigate?.({ name: "main" }))
+  useLayoutEffect(() => {
+    if (!selected || filter === "site") return
+    const visible = rows.some((row) => {
+      if (row.type === "folder" || row.type === "vault") return false
+      if (row.type === "login")
+        return listedItemKey(row.vault.id, row.login.id) === selected
+      if (row.type === "note")
+        return listedItemKey(row.vault.id, row.note.id) === selected
+      return listedItemKey(row.vault.id, row.item.id) === selected
+    })
+    if (!visible) leaveDetail()
+  }, [selected, filter, rows])
   // Open the account and any ancestors only after the refreshed snapshot includes the new ID.
   useLayoutEffect(() => {
     const target = folderView.created
@@ -382,15 +399,10 @@ function ItemFilterHeader({
             title={labelOf(filter)}
             aria-label={t("popup.main.itemFilter")}
           >
-            {onSite && host && (
-              // In the columns of the icons and names below.
-              <SiteIcon
-                host={host}
-                className="mr-0.5 size-7 rounded-md max-[370px]:mr-1.5"
-              />
-            )}
             <SelectValue>
-              <span className="truncate">{onSite ? host : filterTitle}</span>
+              <span className="truncate">
+                {onSite ? t("popup.main.thisSite") : filterTitle}
+              </span>
               {count}
             </SelectValue>
           </SelectTrigger>

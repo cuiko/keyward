@@ -1,4 +1,11 @@
-import { useEffect, useReducer, useRef, useState } from "react"
+import {
+  type ComponentProps,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import { flushSync } from "react-dom"
 import {
   callBackground,
@@ -8,12 +15,17 @@ import {
 import { Announcer } from "@/components/keyward/announcer"
 import { useAppearance } from "@/components/keyward/appearance"
 import { notifyError } from "@/components/keyward/notify"
+import { hasOpenPopupLayer } from "@/components/keyward/open-layer"
 import { Toaster } from "@/components/ui/toast"
 import { t } from "@/lib/i18n"
 import { onVaultLock } from "@/lib/popup-session"
 import type { Settings } from "@/lib/settings"
 import { ConnectView } from "./connect-view"
-import { BackActionContext, openConnectPage } from "./header"
+import {
+  BackActionContext,
+  OpenOptionsContext,
+  openConnectPage,
+} from "./header"
 import { HttpAuthView } from "./http-auth-view"
 import type { ItemAndToolProps } from "./item-and-tool-view"
 import {
@@ -24,19 +36,20 @@ import {
 import { loadReopenableCache, showsLockedVault } from "./locked-vault"
 import { OpenPasswordsContext } from "./main/entry-actions"
 import { type GroupFilter, scopedFilters } from "./main/group-filter"
-import { type ListPlace, newListPlace } from "./main/list-place"
+import { type ListPlace, listedItemKey, newListPlace } from "./main/list-place"
 import { MainView } from "./main/main-view"
 import {
   BrowseLocationContext,
   FolderCreatedContext,
   type GeneratorPreview,
+  PanelSelection,
   PreviewContext,
 } from "./navigation-context"
-import { hasOpenPopupLayer } from "./open-layer"
+import { PanelLayout } from "./panel-layout"
+import { PanelSettings } from "./panel-settings"
 import { PasskeyView } from "./passkey-view"
 import {
   fitWindow,
-  isPoppedOut,
   POPUP_HEIGHT,
   POPUP_WIDTH,
   PopOutContext,
@@ -44,6 +57,12 @@ import {
   takePoppedView,
 } from "./pop-out"
 import { RetryLoad } from "./retry-load"
+import {
+  isPoppedOut,
+  isSidePanel,
+  isToolbarPopup,
+  onPanelPageChange,
+} from "./surface"
 import {
   clearViewCache,
   deserializeListPlace,
@@ -91,13 +110,15 @@ function parentViewOf(view: View): View | null {
   }
 }
 
-// Requested once per popup: the background hands out a pending view only to the first request. A
-// popped-out window opens on the view it was popped out from.
-const initialView = isPoppedOut
-  ? takePoppedView()
-  : callBackground("popup.takeView", null)
-      .catch((): PopupView => ({ name: "main" }))
-      .then((view) => ({ view }))
+// Only the toolbar popup consumes a shortcut, pairing or authentication request.
+const initialView = (async () => {
+  if (isSidePanel) return null
+  if (isPoppedOut) return takePoppedView()
+  const view = await callBackground("popup.takeView", null).catch(
+    (): PopupView => ({ name: "main" }),
+  )
+  return { view }
+})()
 
 function ItemAndToolPage(props: ItemAndToolProps) {
   const [loaded, setLoaded] = useState<ItemScreens | null | undefined>(
@@ -155,6 +176,7 @@ function CurrentView({
   // Told here at once, as the background's own signal can arrive after the list shows again.
   const forgetLists = () => {
     delete listPlace.loaded
+    listPlace.revision = (listPlace.revision ?? 0) + 1
   }
   switch (view.name) {
     case "main":
@@ -178,6 +200,8 @@ function CurrentView({
           vaultId={view.vaultId}
           onBack={leave}
           onDone={() => {
+            if (isSidePanel && listPlace.tab !== "all")
+              listPlace.tab = view.kind
             forgetLists()
             leave()
           }}
@@ -232,6 +256,76 @@ function CurrentView({
   }
 }
 
+function watchPanelWidth(change: () => void) {
+  window.addEventListener("resize", change)
+  return () => window.removeEventListener("resize", change)
+}
+
+/** Keep the list mounted while switching items. Forms retain their own uninterrupted view. */
+function PanelViews(props: ComponentProps<typeof CurrentView>) {
+  const { view, onNavigate, listPlace } = props
+  const width = useSyncExternalStore(watchPanelWidth, () => window.innerWidth)
+  const wide = width >= 760
+  const detail =
+    view.name === "note" ||
+    (view.name === "detail" && !view.fromCheckup && !view.fromRecent)
+  useEffect(() => {
+    if (!detail) return
+    return onPanelPageChange(() => onNavigate({ name: "main" }))
+  }, [detail, onNavigate])
+  if (!detail && view.name !== "main")
+    return (
+      <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col">
+        <CurrentView {...props} />
+      </div>
+    )
+
+  const split = wide && detail
+  const key = detail
+    ? listedItemKey(
+        view.vault.id,
+        view.name === "note" ? view.note.id : view.login.id,
+      )
+    : null
+  return (
+    <PanelSelection value={split ? key : null}>
+      <PanelLayout
+        width={width}
+        detail={detail && <CurrentView {...props} key={key} />}
+        onClose={() => onNavigate({ name: "main" })}
+      >
+        {(wide || !detail) && (
+          <CurrentView
+            key={listPlace.revision}
+            {...props}
+            view={view.name === "main" ? view : { name: "main" }}
+          />
+        )}
+      </PanelLayout>
+    </PanelSelection>
+  )
+}
+
+function PanelWorkspace(props: ComponentProps<typeof CurrentView>) {
+  const [settings, setSettings] = useState<string | null>(null)
+  if (settings !== null)
+    return <PanelSettings hash={settings} onBack={() => setSettings(null)} />
+
+  const open = (hash = "vaults") => {
+    // Leave the detail before opening settings so a return never reopens a secret.
+    if (props.view.name === "detail" || props.view.name === "note")
+      props.onNavigate({ name: "main" })
+    setSettings(hash)
+  }
+  return (
+    <OpenOptionsContext value={open}>
+      <PanelViews {...props} />
+    </OpenOptionsContext>
+  )
+}
+
+const Workspace = isSidePanel ? PanelWorkspace : CurrentView
+
 export function App() {
   const { language, density } = useAppearance()
   const [view, setView] = useReducer(
@@ -245,6 +339,7 @@ export function App() {
   const browseLocation = (filter: Partial<GroupFilter>) => {
     if (view?.name !== "detail" && view?.name !== "note") return
     const place = listPlace.current
+    place.revision = (place.revision ?? 0) + 1
     place.tab = "bitwarden"
     place.itemFilter = "all"
     place.groupFilters = scopedFilters(view.vault.id, filter)
@@ -266,7 +361,7 @@ export function App() {
     void initialView.then(async (resolved) => {
       const start = resolved ?? { view: { name: "main" as const } }
       const cached =
-        !isPoppedOut && start.view.name === "main" && !start.view.fresh
+        isToolbarPopup && start.view.name === "main" && !start.view.fresh
           ? await loadReopenableCache()
           : null
       const state = cached ?? start
@@ -285,17 +380,17 @@ export function App() {
       setView(knownView(state.view))
     })
     // A window opened in place of the toolbar popup is fitted as well as a popped-out one.
-    void fitWindow().catch(() => {})
+    if (!isSidePanel) void fitWindow().catch(() => {})
   }, [])
 
   useEffect(() => {
-    if (!view || isPoppedOut) return
+    if (!view || !isToolbarPopup) return
     void saveNavigationState(view, query, listPlace.current)
   }, [view, query])
 
   useEffect(() => {
     const onScrollOrHide = () => {
-      if (!view || isPoppedOut) return
+      if (!view || !isToolbarPopup) return
       void saveNavigationState(view, query, listPlace.current)
     }
     window.addEventListener("pagehide", onScrollOrHide)
@@ -365,7 +460,7 @@ export function App() {
   }, [view])
 
   const openPasswords = async (site?: string) => {
-    if (site) {
+    if (site && !isSidePanel) {
       const main: View = { name: "main" }
       const place = newListPlace()
       place.tab = "apple"
@@ -375,7 +470,7 @@ export function App() {
         setQuery(site)
         setView(main)
       })
-      if (!isPoppedOut) await saveNavigationState(main, site, place)
+      if (isToolbarPopup) await saveNavigationState(main, site, place)
     }
     await callBackground("apple.openPasswordsApp", { site })
   }
@@ -389,7 +484,7 @@ export function App() {
     >
       <PopOutContext
         value={
-          isPoppedOut || !view || VIEW_RULES[view.name].staysInPopup
+          !isToolbarPopup || !view || VIEW_RULES[view.name].staysInPopup
             ? null
             : () =>
                 void popOut(
@@ -400,16 +495,15 @@ export function App() {
                 ).catch(notifyError)
         }
       >
-        {/* A fixed size in the toolbar popup, and the window's viewport once popped out; every view
-            fills it and scrolls its own content. */}
+        {/* Only the toolbar popup needs fixed dimensions. */}
         <div
           className={
-            isPoppedOut ? "flex h-dvh w-full flex-col" : "flex flex-col"
+            isToolbarPopup ? "flex flex-col" : "flex h-dvh w-full flex-col"
           }
           style={
-            isPoppedOut
-              ? undefined
-              : { width: POPUP_WIDTH, height: POPUP_HEIGHT }
+            isToolbarPopup
+              ? { width: POPUP_WIDTH, height: POPUP_HEIGHT }
+              : undefined
           }
         >
           {view && (
@@ -425,7 +519,7 @@ export function App() {
                       : null
                   }
                 >
-                  <CurrentView
+                  <Workspace
                     view={view}
                     onNavigate={setView}
                     density={density}

@@ -1,10 +1,11 @@
 import { ChevronRightIcon, ExternalLinkIcon, LinkIcon } from "lucide-react"
-import { useState } from "react"
+import { type ReactNode, useContext, useState } from "react"
 import { BreakAfterDots } from "@/components/keyward/break-after-dots"
 import { formatDate } from "@/components/keyward/format"
 import { t } from "@/lib/i18n"
 import type { LoginDetails } from "@/lib/providers/types"
 import { isLoopbackHost, isWebUrl, parseUrl, withScheme } from "@/lib/site"
+import { PanelSelection } from "../navigation-context"
 import { closeIfPopup } from "../pop-out"
 import type { ArchiveInfo, TrashInfo } from "../views"
 import {
@@ -52,6 +53,30 @@ export function UsernameRow({ username }: { username: string }) {
   )
 }
 
+export function CredentialRows({
+  username,
+  children,
+}: {
+  username: string
+  children: ReactNode
+}) {
+  const split = useContext(PanelSelection) !== null
+  return (
+    <Section title={t("popup.detail.credentials")} hideTitle>
+      <div
+        className={
+          split
+            ? "divide-y divide-border/70 rounded-xl border bg-muted/25 px-4 py-1 [&>div]:py-3"
+            : undefined
+        }
+      >
+        <UsernameRow username={username} />
+        {children}
+      </div>
+    </Section>
+  )
+}
+
 /**
  * A login's username, password and one-time code. An item that asks for the master password again
  * shows a form for it in place of the password and code.
@@ -70,8 +95,7 @@ export function CredentialsSection({
   /** The password waits for Touch ID or the provider; the next code waits for it. */
   const [passwordPending, setPasswordPending] = useState(false)
   return (
-    <Section title={t("popup.detail.credentials")} hideTitle>
-      <UsernameRow username={details.username} />
+    <CredentialRows username={details.username}>
       {details.secretsWithheld ? (
         <div className="border-t first:border-t-0">
           <RepromptForm
@@ -97,7 +121,7 @@ export function CredentialsSection({
           )}
         </>
       )}
-    </Section>
+    </CredentialRows>
   )
 }
 

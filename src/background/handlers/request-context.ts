@@ -30,14 +30,14 @@ export async function closeMenu(
   }).catch(() => {})
 }
 
-export async function activePage(): Promise<{
+export async function activePage(sender?: Sender): Promise<{
   tabId: number | undefined
   page: URL | null
 }> {
-  const tab = await activeTab()
+  const tab = await activeTab(sender?.panelWindowId)
   return { tabId: tab?.id, page: webPage(tab?.url) }
 }
 
-export async function activeHost(): Promise<string | null> {
-  return (await activePage()).page?.hostname ?? null
+export async function activeHost(sender: Sender): Promise<string | null> {
+  return (await activePage(sender)).page?.hostname ?? null
 }

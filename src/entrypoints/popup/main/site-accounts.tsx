@@ -3,6 +3,7 @@ import { callBackground, type VaultView } from "@/background/api"
 import { notifyError } from "@/components/keyward/notify"
 import { Button } from "@/components/ui/button"
 import { t } from "@/lib/i18n"
+import { SiteHeadingHost } from "../navigation-context"
 
 interface SiteAccount {
   vaultId: string
@@ -46,7 +47,6 @@ export function SiteAccounts({
     values: Map<string, CompareState>
   }>()
   const matches = host && views.length > 1 ? siteAccounts(views) : []
-  if (!matches.length || !host) return views.map(render)
   const values =
     results?.source === views ? results.values : new Map<string, CompareState>()
   const hidden = new Set<string>()
@@ -70,6 +70,7 @@ export function SiteAccounts({
     const check = () => {
       if (result === "same") return set("open")
       if (result === "open") return set("same")
+      if (!host) return
       set("busy")
       void callBackground("popup.compareSite", {
         host,
@@ -105,17 +106,18 @@ export function SiteAccounts({
       </div>
     )
   })
-  return (
-    <>
-      {controls}
-      {views.map((view) => {
+  const visible = hidden.size
+    ? views.flatMap((view) => {
         const logins = view.logins.filter(
           (login) => !hidden.has(JSON.stringify([view.id, login.id])),
         )
-        return logins.length || view.notes?.length
-          ? render({ ...view, logins })
-          : null
-      })}
-    </>
+        return logins.length || view.notes?.length ? [{ ...view, logins }] : []
+      })
+    : views
+  return (
+    <SiteHeadingHost value={host}>
+      {controls}
+      {visible.map(render)}
+    </SiteHeadingHost>
   )
 }

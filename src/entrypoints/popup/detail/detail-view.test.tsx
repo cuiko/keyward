@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing/fake-browser"
 import { Toaster } from "@/components/ui/toast"
+import { announceCodeChange } from "@/lib/popup-session"
 import type { LoginDetails, VaultInfo } from "@/lib/providers/types"
 import { DetailView } from "./detail-view"
 import { WebsitesSection } from "./login-sections"
@@ -90,6 +92,43 @@ it("opens hosts with ports, respecting explicit schemes and excluding app links"
     [{ url: "http://localhost:3000/" }],
     [{ url: "https://localhost:8000/" }],
   ])
+})
+
+it("discards an old code response on a push without asking for another code", async () => {
+  const pending = Promise.withResolvers<{ code: string }>()
+  background.answer = (type) => {
+    if (type === "popup.details") return { ...DETAILS, hasCode: true }
+    if (type === "popup.oneTimeCode") return pending.promise
+    return null
+  }
+  render(
+    <Toaster>
+      <DetailView
+        vault={{ ...PERSONAL, id: "apple", kind: "apple", label: "Passwords" }}
+        login={{ id: "login", username: "sample", title: "Team portal" }}
+        onBack={() => {}}
+        onDone={() => {}}
+        onEdit={() => {}}
+        onTransfer={() => {}}
+        onPasswordHistory={() => {}}
+        onEditCredentials={() => {}}
+      />
+    </Toaster>,
+  )
+  const show = { name: "Show verification code" }
+  fireEvent.click(await screen.findByRole("button", show))
+  await act(async () => announceCodeChange())
+  await act(async () => pending.resolve({ code: "123456" }))
+  await screen.findByRole("button", show)
+  expect(
+    screen.queryByRole("button", { name: "Hide verification code" }),
+  ).toBeNull()
+  expect(
+    background.requests.filter((type) => type === "popup.oneTimeCode"),
+  ).toHaveLength(1)
+  expect(
+    background.requests.filter((type) => type === "popup.details"),
+  ).toHaveLength(2)
 })
 
 describe("deleting from the details", () => {

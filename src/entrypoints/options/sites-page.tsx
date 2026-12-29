@@ -19,6 +19,7 @@ import {
   groupKey,
 } from "./equivalent-domains-card"
 import { MatchTest } from "./match-test"
+import { inPanel } from "./navigation"
 import { PageHeader, Section } from "./parts"
 import { RuleDialog, type RuleEditing } from "./rule-dialog"
 import { SiteDialog, type SiteEditing } from "./site-dialog"
@@ -190,12 +191,17 @@ export function SitesPage({
 
   return (
     <>
-      <div className="flex items-center justify-between">
+      <div
+        className={inPanel ? "contents" : "flex items-center justify-between"}
+      >
         <PageHeader title={t("options.sites.title")} />
-        <SiteFiles settings={settings} />
+        {!inPanel && <SiteFiles />}
       </div>
       <Tabs value={tab} onValueChange={setTab} className="gap-5">
-        <TabsList aria-label={t("options.sites.title")} className="h-9 w-full">
+        <TabsList
+          aria-label={t("options.sites.title")}
+          className="h-9 w-full max-[360px]:[&>button]:px-1 max-[360px]:[&>button]:text-xs"
+        >
           <TabsTrigger value="websites">
             {t("options.sites.sites.title")}
           </TabsTrigger>

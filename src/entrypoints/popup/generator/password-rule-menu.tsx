@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { defaultGeneratorOptions, needsSymbols } from "@/lib/generator"
 import { t } from "@/lib/i18n"
-import { openOptions } from "../header"
+import { useOpenOptions } from "../header"
 import type { usePasswordProfile } from "./use-password-profile"
 
 type Profile = NonNullable<ReturnType<typeof usePasswordProfile>>
@@ -30,6 +30,7 @@ function sourceName(host: string, { source, builtIn }: Profile) {
 }
 
 export function PasswordRuleMenu({ profile }: { profile: Profile }) {
+  const openOptions = useOpenOptions()
   const { host, source, dirty } = profile
   if (!host && !dirty && !profile.canTryOriginal) return null
   const scope = host ?? t("popup.generator.global")

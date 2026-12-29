@@ -114,6 +114,17 @@ export function normalizeSiteInput(input: string): URL | null {
   return namesHost ? url : null
 }
 
+/** An email address pasted into search is a username, not a URL with user info. */
+export function searchSite(query: string) {
+  if (query.includes("@") && !isWebUrl(query.trim())) return null
+  const site = normalizeSiteInput(query)
+  if (site) {
+    site.username = ""
+    site.password = ""
+  }
+  return site
+}
+
 /**
  * Extracts the inner regex pattern from an equivalent-domain regex entry (`/.../`), returning null
  * for plain domains or syntactically invalid regular expressions.

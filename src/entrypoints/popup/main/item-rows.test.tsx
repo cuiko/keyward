@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Announcer } from "@/components/keyward/announcer"
 import type { VaultInfo } from "@/lib/providers/types"
+import { SiteHeadingHost } from "../navigation-context"
 import { ArchivedRow, LoginRow, TrashedRow } from "./item-rows"
 
 /** What the row asks the background, and the answer it waits for. */
@@ -72,6 +73,27 @@ afterEach(() => {
 })
 
 describe("popup list rows", () => {
+  it("omits the heading host on site rows but keeps different hosts and item titles", () => {
+    const item = (host: string, title: string) => (
+      <SiteHeadingHost value="example.test">
+        <LoginRow
+          vault={PERSONAL}
+          login={{ id: "item", username: "alex", host, title }}
+          density="standard"
+          onOpen={() => {}}
+        />
+      </SiteHeadingHost>
+    )
+    const { rerender } = render(item("example.test", "Example.test"))
+    expect(screen.getByRole("button", { name: "alex" })).toBeTruthy()
+    rerender(item("example.test", "Dashboard"))
+    expect(screen.getByRole("button", { name: "alex Dashboard" })).toBeTruthy()
+    rerender(item("id.example.test", "Dashboard"))
+    expect(
+      screen.getByRole("button", { name: "alex id.example.test · Dashboard" }),
+    ).toBeTruthy()
+  })
+
   it("shows the last fill on the account in the site list", () => {
     render(
       <LoginRow

@@ -9,6 +9,7 @@ import type {
   NewLoginDetails,
 } from "@/lib/providers/types"
 import { type ListPlace, newListPlace } from "./main/list-place"
+import { isSidePanel } from "./surface"
 import { compactView, VIEW_RULES, type View } from "./views"
 
 export { VIEW_CACHE_TTL_MS }
@@ -76,6 +77,7 @@ export function deserializeListPlace(saved: SerializedListPlace): ListPlace {
 }
 
 async function readRawCache(): Promise<PopupViewCache | null> {
+  if (isSidePanel) return null
   try {
     const stored = (await browser.storage.session.get(VIEW_CACHE_KEY))[
       VIEW_CACHE_KEY
@@ -104,6 +106,7 @@ async function changeCache(
   change: (cache: PopupViewCache) => void,
   create: View | null,
 ): Promise<void> {
+  if (isSidePanel) return
   await withViewCache(async () => {
     const previous = await readRawCache()
     if (!previous && !create) return

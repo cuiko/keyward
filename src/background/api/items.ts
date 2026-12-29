@@ -67,7 +67,10 @@ export type ItemApi = {
     result: { pageHost: string; loginHost: string } | null
   }
   /** Adds a site rule that makes the login's site and the active page's host share logins. */
-  "popup.linkToPage": { payload: LoginRef; result: null }
+  "popup.linkToPage": {
+    payload: LoginRef & { pageHost?: string }
+    result: null
+  }
   "popup.revealPassword": {
     payload: LoginRef
     result: { password: string }

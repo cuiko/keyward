@@ -63,6 +63,25 @@ describe("mainLists", () => {
     expect(lists.activeTab).toBe("all")
   })
 
+  it("uses the selected provider's availability while a search is pending or another provider is locked", () => {
+    const apple = appleVault("ready")
+    const locked = bitwardenVault("locked")
+    const input = {
+      ...noSearch,
+      query: "sample",
+      vaults: [apple, locked],
+    }
+    const pending = mainLists({ ...input, tab: "apple" })
+    expect(pending.scopeReady).toBe(true)
+    expect(pending.search).toBe("sample")
+    expect(pending.shown).toEqual([])
+    const other = mainLists({ ...input, tab: "bitwarden" })
+    expect(other.anyVaultReady).toBe(true)
+    expect(other.scopeReady).toBe(false)
+    expect(other.search).toBe("")
+    expect(other.locked).toEqual([locked])
+  })
+
   it("keeps the whole-vault browser open while searching a single provider", () => {
     const ready = bitwardenVault("ready")
     const lists = mainLists({
@@ -114,6 +133,7 @@ describe("mainLists", () => {
       accountId: work.id,
     }
     const selected = mainLists({ ...input, vaults: [locked, home] })
+    expect(selected.scopeReady).toBe(false)
     expect(selected.locked).toEqual([locked])
     expect(selected.filterable).toEqual([])
     const allLocked = mainLists({

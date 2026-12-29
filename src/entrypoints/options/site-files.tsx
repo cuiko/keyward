@@ -12,8 +12,8 @@ import {
 import { t } from "@/lib/i18n"
 import { fieldRules } from "@/lib/saved-fields"
 import {
+  getSettings,
   importedSitePreferences,
-  type Settings,
   type SitePreferences,
   sitePreferencesFile,
   updateSettings,
@@ -21,7 +21,7 @@ import {
 import { downloadJson } from "./download-json"
 import { JsonFileInput } from "./json-file-input"
 
-export function SiteFiles({ settings }: { settings: Settings }) {
+export function SiteFiles() {
   const input = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<{
@@ -30,7 +30,7 @@ export function SiteFiles({ settings }: { settings: Settings }) {
   } | null>(null)
   async function download(includeFields = false) {
     const file = sitePreferencesFile(
-      settings,
+      await getSettings(),
       includeFields ? await fieldRules.getValue() : undefined,
     )
     downloadJson("keyward-site-rules.json", file)

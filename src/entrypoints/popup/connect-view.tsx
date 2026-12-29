@@ -10,7 +10,7 @@ import {
   isBitwardenVault,
 } from "@/lib/providers/bitwarden/vault-id"
 import type { ProviderKind } from "@/lib/providers/types"
-import { BackHeader, openConnectPage, openOptions } from "./header"
+import { BackHeader, openConnectPage, useOpenOptions } from "./header"
 
 interface ConnectProps {
   kind: ProviderKind
@@ -62,7 +62,7 @@ export function ConnectView({ onBack, ...props }: ConnectViewProps) {
         bordered={false}
         onBack={pairing.vault ? () => pairing.settle(false) : onBack}
       />
-      <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 pb-12">
+      <div className="mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col justify-center-safe overflow-y-auto px-4 pb-12">
         {pairing.vault && (
           <ConnectPanel
             kind={pairing.vault.kind}
@@ -85,6 +85,7 @@ function ConnectPanel({
   onDone,
   onPair,
 }: ConnectProps & { onPair?: PairVault }) {
+  const openOptions = useOpenOptions()
   switch (kind) {
     case "apple":
       return <ApplePairing onPaired={onDone} onSetUp={openConnectPage} />

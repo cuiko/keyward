@@ -4,6 +4,8 @@ import { type BackgroundApi, callBackground } from "@/background/api"
 type Request = keyof BackgroundApi & string
 
 interface BackgroundQuery<T> {
+  /** A previous reply may still be displayed while the next request runs. */
+  pending: boolean
   /** The reply; null until it arrives, and when the request failed before any reply came. */
   data: T | null
   /** Why the last request failed; null while none has failed since the last reply. */
@@ -38,15 +40,15 @@ export function useBackgroundQuery<Type extends Request>(
   // once.
   const key = `${type}:${JSON.stringify(payload) ?? ""}`
   const [reply, setReply] = useState<{
+    version: number
     key: string
     data: Result | null
     error: unknown
-  } | null>(() => initial && { key, data: initial, error: null })
+  } | null>(() => initial && { key, data: initial, error: null, version: -1 })
   const [loadCount, setLoadCount] = useState(0)
 
   const ask = useEffectEvent(() => callBackground(type, payload))
   const fail = useEffectEvent((error: unknown) => onError?.(error))
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key`, `enabled`, and `loadCount` ask again.
   useEffect(() => {
     if (!enabled) {
       // Never reuse an old reply when a disabled query (e.g. a locked vault) resumes.
@@ -56,12 +58,13 @@ export function useBackgroundQuery<Type extends Request>(
     let current = true
     ask().then(
       (data) => {
-        if (current) setReply({ key, data, error: null })
+        if (current) setReply({ key, data, error: null, version: loadCount })
       },
       (error) => {
         if (!current) return
         setReply((previous) => ({
           key,
+          version: loadCount,
           data: previous?.key === key ? previous.data : null,
           error,
         }))
@@ -84,5 +87,11 @@ export function useBackgroundQuery<Type extends Request>(
     [],
   )
   const own = enabled && reply?.key === key ? reply : null
-  return { data: own?.data ?? null, error: own?.error ?? null, reload, update }
+  return {
+    data: own?.data ?? null,
+    error: own?.error ?? null,
+    pending: enabled && own?.version !== loadCount,
+    reload,
+    update,
+  }
 }

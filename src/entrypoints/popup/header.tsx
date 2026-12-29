@@ -109,9 +109,15 @@ export function openConnectPage(): void {
   closeIfPopup()
 }
 
-export function openOptions(hash: string): void {
-  void browser.tabs.create({
-    url: browser.runtime.getURL(`/options.html#${hash}`),
-  })
+export const OpenOptionsContext = createContext((hash?: string) => {
+  if (hash) {
+    void browser.tabs.create({
+      url: browser.runtime.getURL(`/options.html#${hash}`),
+    })
+  } else void browser.runtime.openOptionsPage()
   closeIfPopup()
+})
+
+export function useOpenOptions() {
+  return useContext(OpenOptionsContext)
 }

@@ -1,0 +1,25 @@
+export type ToolbarMode = "popup" | "sidePanel"
+
+/** Chromium derivatives can expose a partial sidePanel API. */
+export function supportsSidePanel() {
+  const panel = browser.sidePanel
+  return (
+    typeof panel?.getPanelBehavior === "function" &&
+    typeof panel.setPanelBehavior === "function" &&
+    typeof panel.setOptions === "function" &&
+    typeof browser.action?.setPopup === "function" &&
+    typeof browser.windows?.getCurrent === "function"
+  )
+}
+
+export const SIDE_PANEL_PATH = "/sidepanel.html"
+
+/** Chrome reports -1 for a side panel in runtime.getContexts. Its own window is authoritative. */
+export const panelWindowId =
+  globalThis.location?.protocol === "chrome-extension:" &&
+  location.pathname === SIDE_PANEL_PATH
+    ? browser.windows.getCurrent().then((window) => window.id)
+    : undefined
+
+/** Only the options frame in this panel can request its own dismissal. */
+export const CLOSE_PANEL_SETTINGS = "keyward.closePanelSettings"
