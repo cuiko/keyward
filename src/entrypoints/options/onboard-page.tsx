@@ -4,6 +4,7 @@ import { createPortal } from "react-dom"
 import { callBackground } from "@/background/api"
 import { BrandIcon } from "@/components/keyward/brand-icon"
 import { BusyButton } from "@/components/keyward/busy-button"
+import { ChoiceSelect } from "@/components/keyward/choice-select"
 import { errorCodeOf } from "@/components/keyward/errors"
 import { notify, notifyError } from "@/components/keyward/notify"
 import { useReplaceableRequest } from "@/components/keyward/replaceable-request"
@@ -22,7 +23,6 @@ import type {
 import { serverHost } from "@/lib/providers/bitwarden/server"
 import { AccountField } from "./account-field"
 import { navigate } from "./navigation"
-import { ChoiceSelect } from "./parts"
 import {
   type PasswordsAccount,
   passwordsAccountsFor,

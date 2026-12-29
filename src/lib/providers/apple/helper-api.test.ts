@@ -17,6 +17,18 @@ function apiAnswering(reply: Record<string, unknown>) {
   return { api: new HelperApi(session), session }
 }
 
+it("launches Passwords with or without a top-level search URL", async () => {
+  const { api, session } = apiAnswering({})
+  await api.openApp()
+  await api.openAppSearching("example.test")
+  expect(session.post.mock.calls).toEqual([
+    [{ cmd: 13 }],
+    [{ cmd: 13, searchQueryURL: "https://example.test" }],
+  ])
+  expect(session.ask).not.toHaveBeenCalled()
+  expect(session.query).not.toHaveBeenCalled()
+})
+
 describe("HelperApi.listLogins", () => {
   it("tells a site set never to save apart from its logins", async () => {
     const { api } = apiAnswering({

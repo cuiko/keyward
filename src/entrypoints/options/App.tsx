@@ -1,20 +1,22 @@
 import {
+  BugIcon,
   GlobeIcon,
   MailIcon,
   SlidersHorizontalIcon,
   VaultIcon,
 } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import keywardIcon from "@/assets/icon.svg"
 import { Announcer } from "@/components/keyward/announcer"
 import { useAppearance } from "@/components/keyward/appearance"
 import { usePasswordsAvailability } from "@/components/keyward/passwords-setup"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Toaster } from "@/components/ui/toast"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { EmailPage } from "./email-page"
 import { GeneralPage } from "./general-page"
-import { currentHash } from "./navigation"
+import { currentHash, debugTitle } from "./navigation"
 import { OnboardPage } from "./onboard-page"
 import { SitesPage } from "./sites-page"
 import { VaultsPage } from "./vaults-page"
@@ -22,28 +24,39 @@ import { VaultsPage } from "./vaults-page"
 const PAGES = [
   {
     hash: "vaults",
-    titleKey: "options.vaults.title",
+    title: () => t("options.vaults.title"),
     Icon: VaultIcon,
     Page: VaultsPage,
   },
   {
     hash: "general",
-    titleKey: "options.general.title",
+    title: () => t("options.general.title"),
     Icon: SlidersHorizontalIcon,
     Page: GeneralPage,
   },
   {
     hash: "email",
-    titleKey: "options.email.title",
+    title: () => t("options.email.title"),
     Icon: MailIcon,
     Page: EmailPage,
   },
   {
     hash: "sites",
-    titleKey: "options.sites.title",
+    title: () => t("options.sites.title"),
     Icon: GlobeIcon,
     Page: SitesPage,
   },
+  ...(__KEYWARD_DEBUG__
+    ? ([
+        {
+          hash: "debug",
+          title: debugTitle,
+          wide: true,
+          Icon: BugIcon,
+          Page: lazy(() => import("./debug-protocol-page")),
+        },
+      ] as const)
+    : []),
 ] as const
 
 export function App() {
@@ -127,15 +140,22 @@ function Settings({ hash }: { hash: string }) {
                   className="size-4.5 shrink-0"
                   aria-hidden="true"
                 />
-                {t(navPage.titleKey)}
+                {navPage.title()}
               </a>
             )
           })}
         </div>
       </nav>
       <main className="min-w-0 flex-1 px-[clamp(16px,4vw,48px)] pt-8 pb-16">
-        <div className="mx-auto flex max-w-[720px] flex-col gap-6">
-          {content}
+        <div
+          className={cn(
+            "mx-auto flex w-full flex-col gap-6",
+            "wide" in page ? "max-w-[1440px]" : "max-w-[720px]",
+          )}
+        >
+          <Suspense fallback={<Skeleton className="h-16 w-full rounded-xl" />}>
+            {content}
+          </Suspense>
         </div>
       </main>
     </div>

@@ -1,0 +1,22 @@
+.debug-json {
+  --json-key: #075caa;
+  --json-string: #12704f;
+  --json-value: #7641ac;
+}
+
+.dark .debug-json {
+  --json-key: #7dd3fc;
+  --json-string: #86efac;
+  --json-value: #c4b5fd;
+}
+
+.debug-json .hljs-attr {
+  color: var(--json-key);
+}
+.debug-json .hljs-string {
+  color: var(--json-string);
+}
+.debug-json .hljs-number,
+.debug-json .hljs-literal {
+  color: var(--json-value);
+}

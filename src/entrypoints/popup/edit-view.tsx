@@ -71,7 +71,7 @@ function MatchSelect({
         aria-label={t("popup.edit.match")}
         title={t("popup.edit.match")}
       >
-        <SelectValue className="truncate" />
+        <SelectValue />
       </SelectTrigger>
       <SelectContent align="end" className="w-auto min-w-(--anchor-width)">
         <SelectGroup>

@@ -55,9 +55,9 @@ function vault(...logins: [string, string, string][]): VaultView {
 }
 
 const SIX_LOGINS = vault(
-  ["home", "cuiko", "home assistant"],
-  ["qnap", "cuiko", "QNAP"],
-  ["gitea", "cuiko", "gitea"],
+  ["home", "test-user", "home assistant"],
+  ["qnap", "test-user", "QNAP"],
+  ["gitea", "test-user", "gitea"],
   ["admin", "admin", "QNAP admin"],
   ["backup", "backup", "QNAP backup"],
   ["guest", "guest", "QNAP guest"],
@@ -274,7 +274,7 @@ describe("inline menu", () => {
 
   it("says that a chosen code is on its way when it takes a moment", async () => {
     const filled = Promise.withResolvers<null>()
-    showMenu({ kind: "code", vaults: [vault(["nas", "cuiko", "NAS"])] })
+    showMenu({ kind: "code", vaults: [vault(["nas", "test-user", "NAS"])] })
     const row = await screen.findByRole("menuitem")
     const state = overlay.answer
     overlay.answer = (type, payload) =>
@@ -292,7 +292,7 @@ describe("inline menu", () => {
     vi.useFakeTimers()
     try {
       // The mocked guard never reports the frame as settled.
-      showMenu({ vaults: [vault(["home", "cuiko", "home assistant"])] })
+      showMenu({ vaults: [vault(["home", "test-user", "home assistant"])] })
       await act(() => vi.advanceTimersByTimeAsync(100))
       const shield = document.querySelector(
         '[aria-busy="true"] > [aria-hidden="true"]',
@@ -302,7 +302,7 @@ describe("inline menu", () => {
       expect(screen.queryByRole("alert")).toBeNull()
       await act(() => vi.advanceTimersByTimeAsync(2000))
       expect(shield.textContent).toBe("")
-      expect(screen.getByText("cuiko")).toBeTruthy()
+      expect(screen.getByText("test-user")).toBeTruthy()
       expect(screen.queryByRole("alert")).toBeNull()
       fireEvent.click(shield)
       expect(screen.getByRole("alert").textContent).toContain("fully visible")
@@ -368,7 +368,7 @@ describe("inline menu", () => {
 
   it("moves through the suggested password, its regenerate button and the logins with the arrow keys", async () => {
     showMenu({
-      vaults: [vault(["home", "cuiko", "home assistant"])],
+      vaults: [vault(["home", "test-user", "home assistant"])],
       suggestion: "Generated-Secret-1",
     })
     const suggestion = await screen.findByRole("menuitem", {
@@ -443,7 +443,7 @@ describe("inline menu", () => {
 
   it("closes on Tab or Shift+Tab from a row and hands the focus back to the field", async () => {
     showMenu({
-      vaults: [vault(["home", "cuiko", "home assistant"])],
+      vaults: [vault(["home", "test-user", "home assistant"])],
       suggestion: "Generated-Secret-1",
     })
     const rows = await screen.findAllByRole("menuitem")
@@ -461,7 +461,7 @@ describe("inline menu", () => {
   })
 
   it("leaves Tab to the confirmation before filling an unencrypted page", async () => {
-    showMenu({ vaults: [vault(["home", "cuiko", "home assistant"])] })
+    showMenu({ vaults: [vault(["home", "test-user", "home assistant"])] })
     overlay.answer = (type) => {
       if (type === "menu.fill")
         throw new RequestError("Unencrypted", "insecureHttp")
@@ -477,7 +477,10 @@ describe("inline menu", () => {
   it("focuses Cancel in the confirmation before filling an unencrypted page, and the login's row after it", async () => {
     showMenu({
       vaults: [
-        vault(["home", "cuiko", "home assistant"], ["qnap", "cuiko", "QNAP"]),
+        vault(
+          ["home", "test-user", "home assistant"],
+          ["qnap", "test-user", "QNAP"],
+        ),
       ],
     })
     overlay.answer = (type) => {
@@ -601,7 +604,7 @@ describe("inline menu", () => {
 
     it("gives the reason a vault failed to load in the user's words, never the error's own text", async () => {
       const failed: VaultView = {
-        ...vault(["home", "cuiko", "home assistant"]),
+        ...vault(["home", "test-user", "home assistant"]),
         error: "Failed to fetch",
       }
       showMenu({ vaults: [{ ...failed, errorCode: "network" }] })
@@ -639,10 +642,10 @@ describe("inline menu", () => {
   })
 
   it("shows only one last-used badge on the current login", async () => {
-    const used = vault(["qnap", "cuiko", "QNAP"])
+    const used = vault(["qnap", "test-user", "QNAP"])
     used.logins.unshift({
       id: "home",
-      username: "cuiko",
+      username: "test-user",
       title: "home assistant",
       recent: true,
     })
@@ -730,14 +733,14 @@ describe("inline menu", () => {
   })
 
   it("lists the usernames matching what the field holds, without its own filter", async () => {
-    overlay.fieldQuery = "cui"
+    overlay.fieldQuery = "test"
     showMenu({ vaults: [SIX_LOGINS] })
     await waitFor(() => expect(screen.getAllByRole("menuitem")).toHaveLength(3))
     expect(screen.queryByPlaceholderText("Filter logins…")).toBeNull()
   })
 
   it("asks before filling a login on an unencrypted page, then fills on confirmation", async () => {
-    showMenu({ vaults: [vault(["home", "cuiko", "home assistant"])] })
+    showMenu({ vaults: [vault(["home", "test-user", "home assistant"])] })
     overlay.answer = (type, payload) => {
       if (type !== "menu.fill") return null
       const confirmed =
@@ -763,7 +766,9 @@ describe("inline menu", () => {
       kind: "apple",
       label: "Passwords",
       status: "ready",
-      logins: [{ id: "cuiko", username: "cuiko", title: "nas.example" }],
+      logins: [
+        { id: "test-user", username: "test-user", title: "nas.example" },
+      ],
     }
     const TOUCH_ID_HINT = "Confirm with Touch ID or your Mac password."
 
@@ -834,7 +839,7 @@ describe("inline menu", () => {
   })
 
   it("holds the rows while a login that needs no Touch ID is filled", async () => {
-    showMenu({ vaults: [vault(["home", "cuiko", "home assistant"])] })
+    showMenu({ vaults: [vault(["home", "test-user", "home assistant"])] })
     const row = await screen.findByRole("menuitem")
     overlay.answer = (type) =>
       type === "menu.fill" ? new Promise(() => {}) : null

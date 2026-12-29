@@ -156,6 +156,38 @@ describe("HelperPort.request", () => {
     await expect(newer).resolves.toMatchObject({ answers: "newer" })
   })
 
+  it("cancels one waiter, drops its late reply and keeps other requests alive", async () => {
+    vi.useFakeTimers()
+    const { helper, port, sent, answer } = openPort()
+    const controller = new AbortController()
+    const options = { timeoutMs: 1000, tagged: true }
+    const waiting = port.request(
+      { cmd: listingCmd },
+      { ...options, signal: controller.signal },
+    )
+    const next = port.request({ cmd: listingCmd }, options)
+    controller.abort()
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" })
+    expect(vi.getTimerCount()).toBe(1)
+    expect(helper.port.disconnect).not.toHaveBeenCalled()
+    const [late, current] = sent()
+    answer(late, { cmd: listingCmd, answers: "late" })
+    answer(current, { cmd: listingCmd, answers: "current" })
+    await expect(next).resolves.toMatchObject({ answers: "current" })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("does not send a request cancelled while the session was connecting", async () => {
+    const { port, sent } = openPort()
+    await expect(
+      port.request(
+        { cmd: listingCmd },
+        { timeoutMs: 1000, signal: AbortSignal.abort() },
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" })
+    expect(sent()).toEqual([])
+  })
+
   it("reports a helper that does not answer or goes away as Passwords being unavailable", async () => {
     vi.useFakeTimers()
     const { helper, port } = openPort()

@@ -1,4 +1,4 @@
-import { LoaderCircleIcon, TriangleAlertIcon } from "lucide-react"
+import { TriangleAlertIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import {
   type HttpAuthView as Challenge,
@@ -8,9 +8,8 @@ import {
 } from "@/background/api"
 import { BrandIcon, vaultLabel } from "@/components/keyward/brand-icon"
 import { BreakAfterDots } from "@/components/keyward/break-after-dots"
-import { BusyButton, busyRowState } from "@/components/keyward/busy-button"
+import { BusyButton } from "@/components/keyward/busy-button"
 import { FormField } from "@/components/keyward/form-field"
-import { rowDetailClass } from "@/components/keyward/login-label"
 import { notify, notifyError } from "@/components/keyward/notify"
 import { SecretInput } from "@/components/keyward/secret-input"
 import { SiteIcon } from "@/components/keyward/site-icon"
@@ -22,6 +21,7 @@ import { waitsForUser } from "@/lib/offered-vaults"
 import type { LoginSummary } from "@/lib/providers/types"
 import { cn } from "@/lib/utils"
 import { LockedVaultCard } from "./connect-card"
+import { LoginChoice } from "./login-choice"
 import { closeIfPopup, holdPopupPort } from "./pop-out"
 
 /** Marks the typed login as the one being sent, beside the ids of saved logins. */
@@ -166,28 +166,15 @@ export function HttpAuthView({
               ) : (
                 <div className="flex flex-col gap-0.5">
                   {vault.logins.map((login) => (
-                    <button
+                    <LoginChoice
                       key={login.id}
-                      type="button"
-                      {...busyRowState(busy, login.id)}
-                      onClick={() => void choose(vault, login)}
-                      className="group/row flex min-h-12 w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:bg-accent-pressed focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-brand-ink/25 disabled:cursor-wait aria-disabled:cursor-wait"
-                    >
-                      <SiteIcon host={login.host} text={login.title} />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-sm font-medium">
-                          {login.username || t("common.noUsername")}
-                        </span>
-                        <span
-                          className={cn("truncate text-xs", rowDetailClass)}
-                        >
-                          {login.title}
-                        </span>
-                      </span>
-                      {busy === login.id && (
-                        <LoaderCircleIcon className="size-4 shrink-0 animate-spin text-muted-foreground" />
-                      )}
-                    </button>
+                      id={login.id}
+                      running={busy}
+                      icon={<SiteIcon host={login.host} text={login.title} />}
+                      primary={login.username}
+                      detail={login.title}
+                      onChoose={() => void choose(vault, login)}
+                    />
                   ))}
                 </div>
               )}

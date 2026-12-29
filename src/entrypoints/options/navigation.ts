@@ -1,3 +1,5 @@
+import { currentLanguage } from "@/lib/i18n"
+
 /** The settings page shown, named by the address's hash, such as "vaults" or "onboard". */
 export function currentHash(): string {
   const page = location.hash.replace(/^#/, "").split("?")[0] ?? ""
@@ -9,4 +11,8 @@ export function currentHash(): string {
 
 export function navigate(hash: string): void {
   location.hash = hash
+}
+
+export function debugTitle() {
+  return currentLanguage() === "zh-CN" ? "协议调试" : "Protocol debug"
 }

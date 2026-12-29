@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { callBackground } from "@/background/api"
+import { ChoiceSelect } from "@/components/keyward/choice-select"
 import { notifyError } from "@/components/keyward/notify"
 import { Button } from "@/components/ui/button"
 import {
@@ -11,7 +12,6 @@ import {
 import { useAction } from "@/hooks/use-action"
 import { t } from "@/lib/i18n"
 import {
-  isLoginMethod,
   type LoginMethod,
   loginMethods,
   type MethodHint,
@@ -82,25 +82,18 @@ export function LoginHintDialog({
             })}
           </p>
         )}
-        <select
-          aria-label={t("popup.method.title")}
-          className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+        <ChoiceSelect<typeof choice>
+          names={[
+            ["clear", t("popup.method.auto")],
+            ...loginMethods.map((method) => [method, name(method)] as const),
+            ["off", t("popup.method.off")],
+          ]}
+          label={t("popup.method.title")}
           disabled={busy || hint === undefined}
+          className="w-full"
           value={choice}
-          onChange={(event) => {
-            const value = event.target.value
-            if (isLoginMethod(value) || value === "clear" || value === "off")
-              setChoice(value)
-          }}
-        >
-          <option value="clear">{t("popup.method.auto")}</option>
-          {loginMethods.map((method) => (
-            <option key={method} value={method}>
-              {name(method)}
-            </option>
-          ))}
-          <option value="off">{t("popup.method.off")}</option>
-        </select>
+          onChange={setChoice}
+        />
         <p className="text-xs leading-relaxed text-muted-foreground">
           {t("popup.method.description")}
         </p>

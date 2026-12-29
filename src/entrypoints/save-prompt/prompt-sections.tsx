@@ -361,7 +361,7 @@ export function FolderField({
           className="w-full min-w-0"
           aria-label={t("overlay.prompt.folder")}
         >
-          <SelectValue className="truncate" />
+          <SelectValue />
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false}>
           <SelectGroup>

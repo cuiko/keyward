@@ -1,6 +1,7 @@
 import { ChevronRightIcon } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { aliasName } from "@/components/keyward/alias-name"
+import { ChoiceSelect } from "@/components/keyward/choice-select"
 import { notifyError } from "@/components/keyward/notify"
 import {
   Collapsible,
@@ -28,7 +29,7 @@ import {
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { ServiceSettings } from "./forwarding-options"
-import { Card, ChoiceSelect, PageHeader, Section } from "./parts"
+import { Card, PageHeader, Section } from "./parts"
 
 /** One way to make an address. Its name unfolds its settings, and a switch offers it on sign-up. */
 function MethodRow({

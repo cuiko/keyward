@@ -15,12 +15,14 @@ export const rowDetailClass =
  */
 export function LoginLabel({
   primary,
+  primaryTitle = primary,
   detail,
   compact,
   lastUsed = false,
 }: {
   /** The first line; empty shows that the login has no username. */
   primary: string
+  primaryTitle?: string
   detail: string
   compact: boolean
   lastUsed?: boolean
@@ -35,7 +37,7 @@ export function LoginLabel({
       <span className="flex min-w-0 items-center gap-1.5">
         <span
           className="truncate text-sm font-medium"
-          title={primary || undefined}
+          title={primaryTitle || undefined}
         >
           {primary || t("common.noUsername")}
         </span>

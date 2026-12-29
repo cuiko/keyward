@@ -11,22 +11,27 @@ import {
   TOTP_SOURCE,
 } from "./listing"
 import {
-  Action,
   Cmd,
   entriesOf,
   isLoginEntry,
   isNeverSavedEntry,
   QueryStatus,
 } from "./protocol"
+import {
+  getLoginNamesForUrl,
+  getOneTimeCode,
+  getOneTimeCodes,
+  getPasswordForLoginName,
+  getSiteStatus,
+  type LoginFields,
+  setPasswordForLogin,
+} from "./protocol-commands"
 
-const LIST_TIMEOUT_MS = 15_000
 /**
  * How long a listing still tells which logins belong to a page. A login is chosen from a list the
  * helper gave moments ago, and asking for it again would only hold up the Touch ID prompt.
  */
 const RECENT_LISTING_MS = 60_000
-/** A save waits for the user to answer macOS's confirmation. */
-const SAVE_TIMEOUT_MS = 10 * 60_000
 
 /** The parts of the session the commands run in. */
 export type HelperApiSession = Pick<
@@ -118,13 +123,7 @@ export class HelperApi {
    */
   async keepsLogins(host: string): Promise<boolean> {
     if (!isHostName(host)) return false
-    const reply = await this.session.ask(
-      {
-        cmd: Cmd.SiteStatus,
-        payload: JSON.stringify({ TID: "CmdSetIconNTitle", URL: host }),
-      },
-      { timeoutMs: LIST_TIMEOUT_MS },
-    )
+    const reply = await getSiteStatus(this.session, host)
     return reply.payload === "RememberLoginAndPassword"
   }
 
@@ -136,11 +135,7 @@ export class HelperApi {
     // The helper has crashed on a request with an empty URL, which also ends the session.
     if (!isHostName(host)) return { logins: [], neverSaved: false }
     const reply = await this.list(`logins ${host}`, options, () =>
-      this.session.query(
-        { cmd: Cmd.GetLoginNamesForUrl, url: host },
-        { ACT: Action.GhostSearch, URL: host },
-        { timeoutMs: LIST_TIMEOUT_MS },
-      ),
+      getLoginNamesForUrl(this.session, host),
     )
     const entries = listedEntries(reply)
     return {
@@ -155,11 +150,7 @@ export class HelperApi {
    * without a timeout and a newer read replaces it.
    */
   async readPassword(site: string, username: string): Promise<string | null> {
-    const reply = await this.session.query(
-      { cmd: Cmd.GetPasswordForLoginName, url: site },
-      { ACT: Action.Search, URL: site, USR: username },
-      { timeoutMs: null, newestOnly: true },
-    )
+    const reply = await getPasswordForLoginName(this.session, site, username)
     const password = passwordIn(reply, username, site)
     if (password === undefined)
       throw new VaultError(
@@ -215,20 +206,9 @@ export class HelperApi {
    * a port or a scheme, and it does not compare `PWD` (macOS 27.0). The helper answers once the
    * user has chosen, and the answer does not say what was chosen.
    */
-  private async offerLogin(fields: {
-    URL?: string
-    USR?: string
-    NURL: string
-    NUSR: string
-    NPWD: string
-  }): Promise<void> {
+  private async offerLogin(fields: LoginFields): Promise<void> {
     try {
-      await this.session.query(
-        { cmd: Cmd.SetPasswordForLoginNameAndUrl },
-        { ACT: Action.MaybeAdd, URL: "", USR: "", PWD: "", ...fields },
-        // The helper answers a save as it answers a listing.
-        { timeoutMs: SAVE_TIMEOUT_MS, replyCmd: Cmd.GetLoginNamesForUrl },
-      )
+      await setPasswordForLogin(this.session, fields)
     } finally {
       // A listing sent before the user chose cannot tell whether the login was stored.
       this.listings.clear()
@@ -252,13 +232,7 @@ export class HelperApi {
     if (!canList) return []
     const frameURLs = [page.href, ...enclosingFrames]
     const reply = await this.list(`codes ${frameURLs.join(" ")}`, options, () =>
-      this.codeListings(() =>
-        this.session.query(
-          { cmd: Cmd.GetOneTimeCodes },
-          { ACT: Action.GhostSearch, TYPE: "oneTimeCodes", frameURLs },
-          { timeoutMs: LIST_TIMEOUT_MS },
-        ),
-      ),
+      this.codeListings(() => getOneTimeCodes(this.session, frameURLs)),
     )
     return listedEntries(reply)
       .filter((entry) => entry.source === TOTP_SOURCE)
@@ -274,15 +248,10 @@ export class HelperApi {
     enclosingFrames: string[],
     entry: CodeEntry,
   ): Promise<string> {
-    const reply = await this.session.query(
-      { cmd: Cmd.DidFillOneTimeCode },
-      {
-        ACT: Action.Search,
-        TYPE: "oneTimeCodes",
-        frameURLs: [page.href, ...enclosingFrames],
-        ...(entry.username ? { username: entry.username } : {}),
-      },
-      { timeoutMs: null, newestOnly: true },
+    const reply = await getOneTimeCode(
+      this.session,
+      [page.href, ...enclosingFrames],
+      entry.username,
     )
     const match = entriesOf(reply).find((candidate) => {
       const listed = codeEntryOf(candidate, page.hostname)

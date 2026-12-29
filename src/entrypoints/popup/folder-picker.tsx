@@ -97,7 +97,7 @@ export function FolderPicker({
       items={choices}
     >
       <SelectTrigger className="min-w-0 flex-1" aria-label={label}>
-        <SelectValue className="min-w-0">
+        <SelectValue>
           {selected && <FolderPath label={selected.label} />}
         </SelectValue>
       </SelectTrigger>

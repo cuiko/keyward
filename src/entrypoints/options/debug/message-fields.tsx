@@ -1,0 +1,262 @@
+import { PlusIcon, Trash2Icon } from "lucide-react"
+import { useId, useLayoutEffect, useRef } from "react"
+import { ChoiceSelect } from "@/components/keyward/choice-select"
+import { FormError, FormField } from "@/components/keyward/form-field"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
+import { cn } from "@/lib/utils"
+import { FieldHelp } from "./field-help"
+import { fieldHint, labels } from "./messages"
+import type { FormFieldError, FormField as MessageField } from "./request"
+
+export type FieldRow = MessageField & { id: string }
+
+const columns =
+  "@sm:grid-cols-[minmax(var(--key-width),1fr)_6.25rem_minmax(0,1.65fr)_1.75rem]"
+
+function MessageRow({
+  field,
+  single,
+  error,
+  update,
+  remove,
+}: {
+  field: FieldRow
+  single: boolean
+  error?: FormFieldError
+  update: (change: Partial<MessageField>) => void
+  remove: () => void
+}) {
+  const text = labels()
+  const keyId = useId()
+  const typeId = useId()
+  const valueId = useId()
+  const errorId = useId()
+  const validation = (input: "key" | "value") =>
+    error?.input === input
+      ? ({ "aria-invalid": true, "aria-describedby": errorId } as const)
+      : {}
+  // Keep the same control when the user types or removes a line break.
+  const optional =
+    field.suggestion?.key === field.key && field.type === "string"
+  const multiline = field.type === "json" || field.type === "string"
+  const valueProps = {
+    id: valueId,
+    autoComplete: "off",
+    spellCheck: false,
+    value: field.value,
+    ...validation("value"),
+  }
+  return (
+    <div
+      className={cn(
+        "grid min-w-0 grid-cols-[minmax(0,1fr)_6.75rem_1.75rem] items-start gap-2 px-2.5 py-2.5",
+        !single && columns,
+        !single && "@sm:[&_[data-slot=field-label]]:sr-only",
+      )}
+    >
+      <FormField label={text.fieldName} htmlFor={keyId} size="sm">
+        <div className="relative">
+          <Input
+            id={keyId}
+            className={cn(
+              "pr-8 font-mono text-[13px] font-medium",
+              !single &&
+                "border-transparent hover:border-input dark:bg-transparent",
+            )}
+            value={field.key}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={text.fieldName}
+            onChange={(event) => update({ key: event.target.value })}
+            {...validation("key")}
+          />
+          <div className="absolute top-1.5 right-1.5">
+            <FieldHelp
+              name={field.key || text.fieldName}
+              hint={fieldHint(field.key)}
+            />
+          </div>
+        </div>
+        {error?.input === "key" && (
+          <FormError id={errorId}>{error.message}</FormError>
+        )}
+      </FormField>
+      <FormField label={text.fieldType} htmlFor={typeId} size="sm">
+        <ChoiceSelect
+          id={typeId}
+          names={
+            [
+              ["string", text.typeString],
+              ["number", text.typeNumber],
+              ["boolean", text.typeBoolean],
+              ["null", text.typeNull],
+              ["json", text.typeJson],
+            ] as const
+          }
+          value={field.type}
+          label={text.fieldType}
+          className="w-full border-transparent bg-muted/60 text-[13px] text-muted-foreground hover:border-input"
+          onChange={(type) => update({ type })}
+        />
+      </FormField>
+      <div className={cn("col-span-full min-w-0", !single && "@sm:col-span-1")}>
+        <FormField label={text.fieldValue} htmlFor={valueId} size="sm">
+          {multiline ? (
+            <Textarea
+              {...valueProps}
+              onChange={(event) => update({ value: event.target.value })}
+              rows={1}
+              placeholder={
+                optional ? field.suggestion?.value || text.optional : undefined
+              }
+              className={cn(
+                "field-sizing-content max-h-48 min-h-8 font-mono text-[13px] leading-5",
+                field.type === "json" || field.key === "payload"
+                  ? "min-h-20"
+                  : "resize-none py-[5px]",
+              )}
+            />
+          ) : (
+            <Input
+              {...valueProps}
+              value={field.type === "null" ? "null" : field.value}
+              readOnly={field.type === "null"}
+              placeholder={
+                field.type === "boolean" ? "true / false" : undefined
+              }
+              onChange={(event) => update({ value: event.target.value })}
+              className="font-mono text-[13px] read-only:bg-muted read-only:text-muted-foreground"
+            />
+          )}
+          {error?.input === "value" && (
+            <FormError id={errorId}>{error.message}</FormError>
+          )}
+        </FormField>
+      </div>
+      <Button
+        type="button"
+        size="icon-sm"
+        variant="ghost"
+        className={cn(
+          "col-start-3 row-start-1 mt-5.5 text-muted-foreground hover:text-destructive",
+          !single && "@sm:col-start-4 @sm:mt-0.5",
+        )}
+        aria-label={text.removeField}
+        title={text.removeField}
+        onClick={remove}
+      >
+        <Trash2Icon />
+      </Button>
+    </div>
+  )
+}
+
+export function MessageFieldsEditor({
+  fields,
+  error,
+  onChange,
+  defaults,
+}: {
+  defaults: MessageField[]
+  fields: FieldRow[]
+  error: FormFieldError | null
+  onChange: (fields: FieldRow[]) => void
+}) {
+  const text = labels()
+  const missing = defaults.filter(
+    (item) => !fields.some((field) => field.key === item.key),
+  )
+  function append(field: MessageField) {
+    focusIndex.current = fields.length
+    onChange([...fields, { ...field, id: crypto.randomUUID() }])
+  }
+  const list = useRef<HTMLDivElement>(null)
+  const add = useRef<HTMLButtonElement>(null)
+  // Move focus as soon as the rows commit so a subsequent Tab is never undone.
+  const focusIndex = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const index = focusIndex.current
+    if (index === null) return
+    focusIndex.current = null
+    const target = fields[index]
+      ? list.current?.children[index]?.querySelector("input")
+      : add.current
+    target?.focus()
+  }, [fields])
+  return (
+    <div className="flex flex-col gap-2">
+      <div
+        className={cn(
+          "divide-y overflow-hidden rounded-lg border",
+          fields.some((field) => field.key.length > 10)
+            ? "[--key-width:9.75rem]"
+            : "[--key-width:6.75rem]",
+        )}
+      >
+        {fields.length === 0 && (
+          <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+            {text.noFields}
+          </p>
+        )}
+        {fields.length > 1 && (
+          <div
+            aria-hidden
+            className={cn(
+              columns,
+              "hidden min-w-0 gap-2 bg-muted/50 px-2.5 py-2 text-xs font-medium text-muted-foreground @sm:grid",
+            )}
+          >
+            <span>{text.fieldName}</span>
+            <span>{text.fieldType}</span>
+            <span>{text.fieldValue}</span>
+          </div>
+        )}
+        <div className="divide-y" ref={list}>
+          {fields.map((field, index) => (
+            <MessageRow
+              key={field.id}
+              field={field}
+              single={fields.length === 1}
+              error={error?.index === index ? error : undefined}
+              update={(change) =>
+                onChange(fields.with(index, { ...field, ...change }))
+              }
+              remove={() => {
+                focusIndex.current = Math.min(index, fields.length - 2)
+                onChange(fields.filter((item) => item.id !== field.id))
+              }}
+            />
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button
+          ref={add}
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="self-start text-brand-ink"
+          onClick={() => append({ key: "", type: "string", value: "" })}
+        >
+          <PlusIcon />
+          {text.addField}
+        </Button>
+        {missing.map((field) => (
+          <Button
+            key={field.key}
+            variant="outline"
+            size="xs"
+            type="button"
+            aria-label={`${text.restore} ${field.key}`}
+            onClick={() => append(field)}
+          >
+            <PlusIcon />
+            {field.key}
+          </Button>
+        ))}
+      </div>
+    </div>
+  )
+}

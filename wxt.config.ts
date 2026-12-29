@@ -9,9 +9,18 @@ const require = createRequire(import.meta.url)
 // store keeps the key itself, and is built in a folder of its own, apart from the unpacked build a
 // browser may have loaded.
 const forStore = process.env.KEYWARD_STORE === "1"
+const debugBuild = !forStore && process.env.KEYWARD_DEBUG === "1"
 
 export default defineConfig({
   srcDir: "src",
+  // A local debug build must never overwrite the extension used by a normal profile.
+  ...(debugBuild && {
+    outDirTemplate: "{{browser}}-mv{{manifestVersion}}-debug{{modeSuffix}}",
+    zip: {
+      artifactTemplate:
+        "{{name}}-{{packageVersion}}-{{browser}}-debug{{modeSuffix}}.zip",
+    },
+  }),
   ...(forStore && {
     outDirTemplate: "{{browser}}-mv{{manifestVersion}}-store",
   }),
@@ -89,7 +98,21 @@ export default defineConfig({
       : {}),
   }),
   vite: () => ({
-    plugins: [tailwindcss()],
+    define: { __KEYWARD_DEBUG__: JSON.stringify(debugBuild) },
+    plugins: [
+      // Tailwind scans source files even when Vite drops their JS from a release.
+      !debugBuild && {
+        name: "keyward-release-styles",
+        enforce: "pre",
+        transform(css, id) {
+          if (!id.endsWith("/src/assets/tailwind.css")) return
+          return `${css}
+            @source not "../entrypoints/options/debug";
+            @source not "../entrypoints/options/debug-protocol-page.tsx";`
+        },
+      },
+      tailwindcss(),
+    ],
     // Rolldown inlines constants of any length into conditions, which would repeat the 68 KB public
     // suffix list of tldts twice more in every bundle that has it.
     build: { rolldownOptions: { optimization: { inlineConst: false } } },

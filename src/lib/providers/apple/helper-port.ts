@@ -25,6 +25,7 @@ interface Waiter {
   /** The frame ID the request carried for the helper to echo; none on requests sent without one. */
   tag: number | undefined
   newestOnly: boolean
+  stopListening?: () => void
   resolve: (message: HelperMessage) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout> | undefined
@@ -141,6 +142,8 @@ export interface RequestOptions {
    * Touch ID prompt unanswered and asks again.
    */
   newestOnly?: boolean
+  /** Stop waiting without ending the shared native connection. */
+  signal?: AbortSignal
 }
 
 /**
@@ -214,6 +217,8 @@ export class HelperPort {
     message: HelperMessage,
     options: RequestOptions,
   ): Promise<HelperMessage> {
+    const { signal } = options
+    if (signal?.aborted) return Promise.reject(signal.reason)
     const replyCmd = options.replyCmd ?? message.cmd
     const newestOnly = Boolean(options.newestOnly)
     if (newestOnly) {
@@ -243,6 +248,11 @@ export class HelperPort {
           )
         }, options.timeoutMs)
       }
+      if (signal) {
+        const cancel = () => this.settle(waiter).reject(signal.reason)
+        signal.addEventListener("abort", cancel)
+        waiter.stopListening = () => signal.removeEventListener("abort", cancel)
+      }
       this.waiters.add(waiter)
       try {
         // Apple's extension sends a tab ID with every frame ID, so this request carries one too.
@@ -259,6 +269,7 @@ export class HelperPort {
 
   /** Stops a waiter from waiting and hands it back to be resolved or rejected. */
   private settle(waiter: Waiter): Waiter {
+    waiter.stopListening?.()
     clearTimeout(waiter.timer)
     this.waiters.delete(waiter)
     return waiter

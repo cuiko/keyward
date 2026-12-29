@@ -90,6 +90,29 @@ describe("AppleProvider.logins", () => {
     ])
   })
 
+  it("keeps a login whose secondary site is the page host", async () => {
+    const { apple } = providerListing((host) =>
+      host === "192.0.2.10"
+        ? {
+            logins: [
+              {
+                username: "test-user",
+                site: "example.test",
+                sites: ["example.test", "192.0.2.10"],
+              },
+            ],
+            neverSaved: false,
+          }
+        : listing(),
+    )
+    const [login] = await apple.logins("apple", new URL("http://192.0.2.10/"))
+    expect(login).toMatchObject({
+      username: "test-user",
+      host: "example.test",
+      hosts: ["example.test", "192.0.2.10"],
+    })
+  })
+
   it("lists no logins of other sites under a public suffix an equivalent group names", async () => {
     await updateSettings({ equivalentDomains: [["ts.net", "example.cc"]] })
     const listings: Record<string, SiteListing> = {
@@ -174,6 +197,46 @@ describe("AppleProvider.logins", () => {
     expect(logins.map((login) => [login.username, login.hasCode])).toEqual([
       ["me", false],
     ])
+  })
+})
+
+describe("AppleProvider.search", () => {
+  beforeEach(() => fakeBrowser.reset())
+
+  it("searches an IPv4 address as a website", async () => {
+    const { apple, listLogins } = providerListing((host) =>
+      host === "192.0.2.10" ? listing(["test-user", "192.0.2.10"]) : listing(),
+    )
+    const result = await apple.search("apple", "192.0.2.10")
+    expect(result.logins.map((login) => login.username)).toEqual(["test-user"])
+    expect(listLogins.mock.calls[0]?.[0]).toBe("192.0.2.10")
+  })
+
+  it("accepts a local address with a port", async () => {
+    const { apple, listLogins } = providerListing((host) =>
+      host === "192.0.2.10" ? listing(["test-user", "192.0.2.10"]) : listing(),
+    )
+    const result = await apple.search("apple", "192.0.2.10:8080")
+    expect(result.logins.map((login) => login.username)).toEqual(["test-user"])
+    expect(listLogins.mock.calls[0]?.[0]).toBe("192.0.2.10")
+  })
+
+  it("finds an address when the saved site includes a port", async () => {
+    const { apple } = providerListing((host) =>
+      host === "192.0.2.10"
+        ? listing(["test-user", "192.0.2.10:8881"])
+        : listing(),
+    )
+    const result = await apple.search("apple", "192.0.2.10")
+    expect(result.logins.map((login) => login.username)).toEqual(["test-user"])
+  })
+
+  it("does not treat arbitrary search text as a website", async () => {
+    const { apple, listLogins } = providerListing(() => listing())
+    expect(await apple.search("apple", "router password")).toEqual({
+      logins: [],
+    })
+    expect(listLogins).not.toHaveBeenCalled()
   })
 })
 

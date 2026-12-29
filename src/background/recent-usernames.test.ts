@@ -37,9 +37,9 @@ describe("markRecent", () => {
   const sameName = vault(
     "bw",
     ["admin", "admin"],
-    ["qnap", "cuiko"],
-    ["home", "cuiko"],
-    ["gitea", "cuiko"],
+    ["qnap", "test-user"],
+    ["home", "test-user"],
+    ["gitea", "test-user"],
   )
 
   it("gives the current step priority over another vault's last fill without losing history", () => {
@@ -62,14 +62,14 @@ describe("markRecent", () => {
 
   it("marks only the login Keyward filled, then its namesakes", () => {
     const marked = markRecent([sameName], {
-      username: "cuiko",
+      username: "test-user",
       login: { vaultId: "bw", loginId: "home" },
     })
     expect(order(marked)).toEqual([["home*", "qnap", "gitea", "admin"]])
   })
 
   it("marks a typed username's login only when no other login shares it", () => {
-    expect(order(markRecent([sameName], { username: "CUIKO " }))).toEqual([
+    expect(order(markRecent([sameName], { username: "TEST-USER " }))).toEqual([
       ["qnap", "home", "gitea", "admin"],
     ])
     expect(order(markRecent([sameName], { username: "admin" }))).toEqual([
@@ -114,10 +114,10 @@ describe("recent usernames", () => {
 
   it("recalls the login Keyward filled along with its username", async () => {
     const login = { vaultId: "bw", loginId: "home" }
-    await rememberUsername(1, "example.com", "cuiko", login)
+    await rememberUsername(1, "example.com", "test-user", login)
     await rememberUsername(2, "example.com", "typed")
     expect(await recallSignIn(1, "example.com")).toEqual({
-      username: "cuiko",
+      username: "test-user",
       login,
     })
     expect(await recallSignIn(2, "example.com")).toEqual({ username: "typed" })

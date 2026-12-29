@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { callBackground } from "@/background/api"
+import { ChoiceSelect } from "@/components/keyward/choice-select"
 import { ConfirmDialog } from "@/components/keyward/confirm-dialog"
 import { matchNames } from "@/components/keyward/match-names"
 import { notifyError } from "@/components/keyward/notify"
@@ -25,7 +26,6 @@ import { cn } from "@/lib/utils"
 import { DefaultPassword } from "./default-password"
 import {
   Card,
-  ChoiceSelect,
   Option,
   PageHeader,
   Section,

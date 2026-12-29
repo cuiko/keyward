@@ -192,7 +192,7 @@ export function BatchMigrateDialog({
             className="w-full min-w-0"
             aria-label={t("options.vaults.migrate.folder")}
           >
-            <SelectValue className="truncate" />
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>

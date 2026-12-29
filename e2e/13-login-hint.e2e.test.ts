@@ -240,6 +240,7 @@ it("remembers a sign-in choice, preserves manual choices, clears and disables th
     await page.bringToFront()
     const popup = await openPopupWindow(extension, "popup.html", 380, 600)
     await popup.setViewportSize({ width: 380, height: 600 })
+    const methods = popup.getByRole("combobox", { name: "Sign-in method" })
     const open = async () => {
       await popup.bringToFront()
       await popup
@@ -248,11 +249,12 @@ it("remembers a sign-in choice, preserves manual choices, clears and disables th
       await popup
         .getByRole("menuitem", { name: "Sign-in method" })
         .click({ timeout: 3000 })
-      await popup.locator("select:enabled").waitFor({ timeout: 3000 })
+      await methods.waitFor({ timeout: 3000 })
     }
     const set = async (value: string) => {
       await open()
-      await popup.locator("select:enabled").selectOption(value)
+      await methods.click()
+      await popup.getByRole("option", { name: value, exact: true }).click()
       await popup
         .getByRole("dialog")
         .getByRole("button", { name: "Save", exact: true })
@@ -281,7 +283,7 @@ it("remembers a sign-in choice, preserves manual choices, clears and disables th
     await page.locator("button[type=submit]").click()
     await reload()
     await check("Sign in")
-    await set("off")
+    await set("Off for this site")
     await page.bringToFront()
     await hint.waitFor({ state: "detached", timeout: 3000 })
     await page.locator("span").click()

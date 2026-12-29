@@ -10,6 +10,7 @@ import { appleHandlers } from "./apple"
 import { bitwardenHandlers } from "./bitwarden"
 import { codeSetupHandlers } from "./code-setup"
 import { contentHandlers } from "./content"
+import { debugHandlers } from "./debug"
 import { generatorHandlers } from "./generator"
 import { httpAuthHandlers } from "./http-auth"
 import { menuHandlers } from "./menu"
@@ -57,5 +58,6 @@ export function createHandlers(
     ...welcomeHandlers(),
     ...httpAuthHandlers(httpAuth),
     ...passkeyHandlers(passkeyPrompt),
+    ...(__KEYWARD_DEBUG__ ? debugHandlers(named.apple.helper) : {}),
   }
 }

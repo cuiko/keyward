@@ -1,4 +1,5 @@
 import { useMemo } from "react"
+import { ChoiceSelect } from "@/components/keyward/choice-select"
 import { notifyError } from "@/components/keyward/notify"
 import { Switch } from "@/components/ui/switch"
 import { useSavedValue } from "@/hooks/use-saved-value"
@@ -14,7 +15,6 @@ import {
 } from "@/lib/saved-fields"
 import { parseUrl } from "@/lib/site"
 import { hasFieldFix, matchingFixes } from "@/lib/site-fixes"
-import { ChoiceSelect } from "./parts"
 
 export function FieldFixSwitch({
   host,

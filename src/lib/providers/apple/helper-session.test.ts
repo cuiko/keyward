@@ -135,3 +135,52 @@ describe("HelperSession.onCodesChanged", () => {
     expect(listener).toHaveBeenCalledTimes(1)
   })
 })
+
+describe("HelperSession raw requests", () => {
+  it.each([
+    [9, "locked"],
+    [31, "apple.query"],
+  ])(
+    "still interprets protocol status %i for provider calls",
+    async (STATUS, code) => {
+      const { helper } = sessionWithFakeHelper()
+      const exchange = vi
+        .spyOn(helper, "exchange")
+        .mockResolvedValue({ STATUS, detail: "test" })
+      const request = { cmd: Cmd.GetLoginNamesForUrl, url: "example.test" }
+      const body = { URL: request.url }
+      await expect(
+        helper.query(request, body, { timeoutMs: 15000 }),
+      ).rejects.toMatchObject({ code })
+      expect(exchange).toHaveBeenCalledWith(
+        { ...request, qid: "CmdGetLoginNames4URL" },
+        body,
+        { timeoutMs: 15000 },
+      )
+    },
+  )
+
+  it("passes an arbitrary plain helper request to the native port", async () => {
+    const fake = sessionWithFakeHelper()
+    await fake.helper.setEnabled(true)
+    fake.port.request.mockImplementation(async (message: HelperMessage) =>
+      message.cmd === Cmd.Hello
+        ? { cmd: Cmd.Hello, capabilities: {} }
+        : { cmd: 77, payload: { echoed: message } },
+    )
+
+    await expect(
+      fake.helper.ask(
+        { cmd: 42, payload: "test-payload" },
+        { replyCmd: 77, timeoutMs: 1234 },
+      ),
+    ).resolves.toEqual({
+      cmd: 77,
+      payload: { echoed: { cmd: 42, payload: "test-payload" } },
+    })
+    expect(fake.port.request).toHaveBeenLastCalledWith(
+      { cmd: 42, payload: "test-payload" },
+      { replyCmd: 77, timeoutMs: 1234, tagged: true },
+    )
+  })
+})

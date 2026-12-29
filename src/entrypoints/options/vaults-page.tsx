@@ -3,6 +3,7 @@ import { useState } from "react"
 import { callBackground } from "@/background/api"
 import { announce } from "@/components/keyward/announcer"
 import { BrandIcon, providerName } from "@/components/keyward/brand-icon"
+import { ChoiceSelect } from "@/components/keyward/choice-select"
 import { openConnectPasswords } from "@/components/keyward/connect-passwords"
 import { notifyError } from "@/components/keyward/notify"
 import {
@@ -44,7 +45,6 @@ import { cn } from "@/lib/utils"
 import { navigate } from "./navigation"
 import {
   Card,
-  ChoiceSelect,
   Option,
   PageHeader,
   SwitchOption,

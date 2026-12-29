@@ -2,7 +2,7 @@ import type { ErrorCode } from "@/lib/error-codes"
 import { equivalentDomainsOf } from "@/lib/matching"
 import { serialQueue } from "@/lib/serial-queue"
 import { getSettings } from "@/lib/settings"
-import { isHostName, isPartOfSite } from "@/lib/site"
+import { isHostName, isPartOfSite, normalizeSiteInput } from "@/lib/site"
 import {
   type CodeSetup,
   type Credential,
@@ -158,9 +158,9 @@ export class AppleProvider implements VaultProvider {
 
   /** The helper looks logins up by site only, so a search must be a site's address. */
   async search(vaultId: string, query: string): Promise<SearchResults> {
-    const host = query.trim().toLowerCase()
-    if (!host.includes(".") || !isHostName(host)) return { logins: [] }
-    return { logins: await this.logins(vaultId, new URL(`https://${host}`)) }
+    const site = normalizeSiteInput(query)
+    if (!site) return { logins: [] }
+    return { logins: await this.logins(vaultId, site) }
   }
 
   /**

@@ -93,6 +93,8 @@ export class MockPasswordsHelper {
   logins: SavedLogin[] = []
   /** The commands of the queries it got, oldest first. */
   readonly queries: number[] = []
+  readonly launches: HelperMessage[] = []
+  pairingMessages = 0
   /** Settles once the user confirms the reads of passwords and codes, as with Touch ID. */
   private confirmation: Promise<void> = Promise.resolve()
   private readonly sockets = new Set<net.Socket>()
@@ -148,8 +150,12 @@ socket.on("error", () => process.exit())
     return confirm
   }
 
-  close(): void {
+  disconnect(): void {
     for (const socket of this.sockets) socket.destroy()
+  }
+
+  close(): void {
+    this.disconnect()
     this.server.close()
   }
 
@@ -239,6 +245,10 @@ class Connection {
   constructor(private readonly helper: MockPasswordsHelper) {}
 
   async answer(message: HelperMessage): Promise<HelperMessage | null> {
+    if (message.cmd === Cmd.LaunchPasswordsApp) {
+      this.helper.launches.push(message)
+      return null
+    }
     if (message.cmd === Cmd.Hello)
       return {
         cmd: Cmd.Hello,
@@ -249,6 +259,7 @@ class Connection {
         },
       }
     if (message.cmd === Cmd.Handshake) {
+      this.helper.pairingMessages++
       const { PAKE } = JSON.parse(String(message.msg))
       const reply = await this.pair(decodePake(PAKE))
       return { cmd: Cmd.Handshake, payload: { PAKE: encodePake(reply) } }

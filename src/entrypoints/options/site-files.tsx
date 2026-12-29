@@ -19,6 +19,7 @@ import {
   updateSettings,
 } from "@/lib/settings"
 import { downloadJson } from "./download-json"
+import { JsonFileInput } from "./json-file-input"
 
 export function SiteFiles({ settings }: { settings: Settings }) {
   const input = useRef<HTMLInputElement>(null)
@@ -33,19 +34,6 @@ export function SiteFiles({ settings }: { settings: Settings }) {
       includeFields ? await fieldRules.getValue() : undefined,
     )
     downloadJson("keyward-site-rules.json", file)
-  }
-
-  async function choose(file: File) {
-    const data = await file
-      .text()
-      .then((text) => importedSitePreferences(JSON.parse(text)))
-      .catch(() => null)
-    if (!data) {
-      notify(t("options.keys.import.failed"), "error")
-      return
-    }
-    setPending({ file: file.name, data })
-    setOpen(true)
   }
 
   return (
@@ -79,15 +67,12 @@ export function SiteFiles({ settings }: { settings: Settings }) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <input
+      <JsonFileInput
         ref={input}
-        hidden
-        type="file"
-        accept="application/json,.json"
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0]
-          event.currentTarget.value = ""
-          if (file) void choose(file)
+        parse={importedSitePreferences}
+        onSelect={(file, data) => {
+          setPending({ file, data })
+          setOpen(true)
         }}
       />
       {pending && (

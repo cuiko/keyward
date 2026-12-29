@@ -389,7 +389,7 @@ function ItemFilterHeader({
                 className="mr-0.5 size-7 rounded-md max-[370px]:mr-1.5"
               />
             )}
-            <SelectValue className="min-w-0">
+            <SelectValue>
               <span className="truncate">{onSite ? host : filterTitle}</span>
               {count}
             </SelectValue>

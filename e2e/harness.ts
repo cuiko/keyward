@@ -14,7 +14,11 @@ import * as overlayMessages from "@/lib/i18n/messages/overlays"
 import type { StoredAccount } from "@/lib/providers/bitwarden/account-store"
 import type { MockBitwardenServer } from "./mock-bitwarden"
 
-const EXTENSION_DIR = path.resolve(import.meta.dirname, "../.output/chrome-mv3")
+const DEBUG_BUILD = process.env.KEYWARD_DEBUG === "1"
+const EXTENSION_DIR = path.resolve(
+  import.meta.dirname,
+  DEBUG_BUILD ? "../.output/chrome-mv3-debug" : "../.output/chrome-mv3",
+)
 
 /**
  * How long a case waits before taking it that Keyward shows nothing. The control cases show the
@@ -228,7 +232,7 @@ export async function launchExtension({
 } = {}): Promise<ExtensionHarness> {
   if (!fs.existsSync(path.join(EXTENSION_DIR, "manifest.json"))) {
     throw new Error(
-      `Missing extension build at ${EXTENSION_DIR}. Run "pnpm build" before E2E tests.`,
+      `Missing extension build at ${EXTENSION_DIR}. Run "pnpm ${DEBUG_BUILD ? "build:debug" : "build"}" before E2E tests.`,
     )
   }
   const executablePath = findChromiumExecutable()

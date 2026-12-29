@@ -2,7 +2,6 @@ import {
   ChevronRightIcon,
   FingerprintPatternIcon,
   KeyRoundIcon,
-  LoaderCircleIcon,
   MonitorIcon,
   PlusIcon,
 } from "lucide-react"
@@ -10,8 +9,6 @@ import { useEffect, useState } from "react"
 import { callBackground, PASSKEY_PORT } from "@/background/api"
 import { BrandIcon } from "@/components/keyward/brand-icon"
 import { BreakAfterDots } from "@/components/keyward/break-after-dots"
-import { busyRowState } from "@/components/keyward/busy-button"
-import { rowDetailClass } from "@/components/keyward/login-label"
 import { notifyError } from "@/components/keyward/notify"
 import { SiteIcon } from "@/components/keyward/site-icon"
 import { Button } from "@/components/ui/button"
@@ -20,6 +17,7 @@ import type { PasskeyOption, PasskeyPromptView } from "@/lib/passkeys/types"
 import type { VaultInfo } from "@/lib/providers/types"
 import { cn } from "@/lib/utils"
 import { LockedVaultCard } from "./connect-card"
+import { LoginChoice } from "./login-choice"
 import { closeIfPopup, holdPopupPort } from "./pop-out"
 
 function accountName(option: PasskeyOption) {
@@ -143,31 +141,19 @@ export function PasskeyView({
               {t("popup.passkey.saved")}
             </h2>
             {prompt.passkeys.map((option) => (
-              <button
+              <LoginChoice
                 key={`${option.vaultId}:${option.credentialId}`}
-                type="button"
-                {...busyRowState(busy, option.credentialId)}
-                onClick={() => void signWith(option)}
-                className="group/row flex min-h-12 w-full items-center gap-2.5 rounded-lg py-1.5 pr-2.5 pl-2 text-left outline-none hover:bg-accent focus-visible:bg-accent-pressed focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-brand-ink/25 disabled:cursor-wait aria-disabled:cursor-wait"
-              >
-                <SiteIcon host={option.rpId} text={option.itemName} />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span
-                    title={option.userName}
-                    className="truncate text-sm font-medium"
-                  >
-                    {accountName(option)}
-                  </span>
-                  <span className={cn("truncate text-xs", rowDetailClass)}>
-                    {option.itemName} · {option.vaultName}
-                  </span>
-                </span>
-                {busy === option.credentialId ? (
-                  <LoaderCircleIcon className="size-4 shrink-0 animate-spin text-muted-foreground" />
-                ) : (
+                id={option.credentialId}
+                running={busy}
+                icon={<SiteIcon host={option.rpId} text={option.itemName} />}
+                primary={accountName(option)}
+                title={option.userName}
+                detail={`${option.itemName} · ${option.vaultName}`}
+                action={
                   <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" />
-                )}
-              </button>
+                }
+                onChoose={() => void signWith(option)}
+              />
             ))}
           </section>
         )}
@@ -185,54 +171,34 @@ export function PasskeyView({
                   <BrandIcon kind={vault.kind} className="size-3.5" />
                   <span className="truncate">{vault.label}</span>
                 </h2>
-                <button
-                  type="button"
-                  {...busyRowState(busy, newKey)}
-                  onClick={() => void saveTo(vault.id, null)}
-                  className="group/row flex min-h-11 w-full items-center gap-2.5 rounded-lg py-1.5 pr-2.5 pl-2 text-left outline-none hover:bg-accent focus-visible:bg-accent-pressed focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-brand-ink/25 disabled:cursor-wait aria-disabled:cursor-wait"
-                >
-                  <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
-                    <PlusIcon className="size-4" />
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm font-medium">
-                      {t("popup.passkey.saveAsNew")}
+                <LoginChoice
+                  compact
+                  id={newKey}
+                  running={busy}
+                  icon={
+                    <span className="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
+                      <PlusIcon className="size-4" />
                     </span>
-                    <span className={cn("truncate text-xs", rowDetailClass)}>
-                      {accountLabel || prompt.rpName}
-                    </span>
-                  </span>
-                  {busy === newKey && (
-                    <LoaderCircleIcon className="size-4 shrink-0 animate-spin text-muted-foreground" />
-                  )}
-                </button>
+                  }
+                  primary={t("popup.passkey.saveAsNew")}
+                  detail={accountLabel || prompt.rpName}
+                  onChoose={() => void saveTo(vault.id, null)}
+                />
                 {existingLogins.map((login) => {
                   const attachKey = `${vault.id}:${login.id}`
                   return (
-                    <button
+                    <LoginChoice
                       key={login.id}
-                      type="button"
-                      {...busyRowState(busy, attachKey)}
-                      onClick={() => void saveTo(vault.id, login.id)}
-                      className="group/row flex min-h-11 w-full items-center gap-2.5 rounded-lg py-1.5 pr-2.5 pl-2 text-left outline-none hover:bg-accent focus-visible:bg-accent-pressed focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-brand-ink/25 disabled:cursor-wait aria-disabled:cursor-wait"
-                    >
-                      <SiteIcon host={prompt.rpId} text={login.title} />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-sm font-medium">
-                          {t("popup.passkey.attachToLogin", {
-                            name: login.username || login.title,
-                          })}
-                        </span>
-                        <span
-                          className={cn("truncate text-xs", rowDetailClass)}
-                        >
-                          {login.title}
-                        </span>
-                      </span>
-                      {busy === attachKey && (
-                        <LoaderCircleIcon className="size-4 shrink-0 animate-spin text-muted-foreground" />
-                      )}
-                    </button>
+                      compact
+                      id={attachKey}
+                      running={busy}
+                      icon={<SiteIcon host={prompt.rpId} text={login.title} />}
+                      primary={t("popup.passkey.attachToLogin", {
+                        name: login.username || login.title,
+                      })}
+                      detail={login.title}
+                      onChoose={() => void saveTo(vault.id, login.id)}
+                    />
                   )
                 })}
               </section>

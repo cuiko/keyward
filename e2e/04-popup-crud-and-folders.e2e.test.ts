@@ -291,7 +291,7 @@ describe("E2E 04 — Popup Item CRUD, Secure Notes, Search, Folders, Clone, Arch
     ["fits", "alex@example.test · vault.internal.example", 380],
     [
       "long",
-      "alex@example.test · vault.qilin-mamba.internal.example.test",
+      "alex@example.test · vault.test-region.internal.example.test",
       380,
     ],
     [

@@ -5,13 +5,7 @@ import {
   KeyboardIcon,
   type LucideIcon,
 } from "lucide-react"
-import {
-  type ChangeEvent,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-} from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { ConfirmDialog } from "@/components/keyward/confirm-dialog"
 import { notify, notifyError } from "@/components/keyward/notify"
 import { Button } from "@/components/ui/button"
@@ -33,6 +27,7 @@ import {
 } from "@/lib/settings"
 import { cn } from "@/lib/utils"
 import { downloadJson } from "./download-json"
+import { JsonFileInput } from "./json-file-input"
 import { currentHash } from "./navigation"
 import { Card, Option } from "./parts"
 
@@ -216,25 +211,6 @@ function SettingsFile() {
     downloadJson("keyward-settings.json", data)
   }
 
-  /** Reads a picked settings file and asks before it replaces the current settings. */
-  const chooseImport = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    event.target.value = ""
-    if (!file) return
-    let imported: Partial<ExportedSettings> | null = null
-    try {
-      imported = importedSettings(JSON.parse(await file.text()))
-    } catch {
-      imported = null
-    }
-    if (!imported) {
-      notify(t("options.keys.import.failed"), "error")
-      return
-    }
-    setPendingImport({ fileName: file.name, settings: imported })
-    setAskingToImport(true)
-  }
-
   const importSettings = async () => {
     if (!pendingImport) return
     try {
@@ -267,12 +243,13 @@ function SettingsFile() {
         <Button variant="outline" onClick={() => fileInput.current?.click()}>
           {t("options.keys.import.button")}
         </Button>
-        <input
+        <JsonFileInput
           ref={fileInput}
-          type="file"
-          accept="application/json,.json"
-          className="hidden"
-          onChange={(event) => void chooseImport(event)}
+          parse={importedSettings}
+          onSelect={(fileName, settings) => {
+            setPendingImport({ fileName, settings })
+            setAskingToImport(true)
+          }}
         />
       </Option>
       <ConfirmDialog

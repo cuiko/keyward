@@ -395,7 +395,11 @@ describe("E2E 02 — Autofill, Quick Filter, Shadow DOM, Custom Fields & TOTP", 
   it("keeps the filter in view over a scrolling list, and marks only the filled login as last used", async () => {
     const sharedName = ["home assistant", "QNAP", "alist", "gitea", "New API"]
     const ciphers = [
-      ...sharedName.map((name, index) => ["cuiko", name, `shared-${index}`]),
+      ...sharedName.map((name, index) => [
+        "test-user",
+        name,
+        `shared-${index}`,
+      ]),
       ["admin", "QNAP admin", "admin"],
       ["git", "QNAP git", "git"],
       ["backup", "QNAP backup", "backup"],

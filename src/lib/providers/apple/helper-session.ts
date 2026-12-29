@@ -293,13 +293,9 @@ export class HelperSession {
     return this.port.request(message, { ...options, tagged: true })
   }
 
-  /**
-   * Sends an encrypted query over the paired session and opens its reply. The request carries a
-   * frame ID of its own, so only its own reply answers it. A query that a newer one replaces fails
-   * as cancelled.
-   */
-  async query(
-    request: { cmd: QueryCmd; url?: string },
+  /** Send the specified query and return its decoded body, including non-success statuses. */
+  async exchange(
+    { qid, ...request }: { cmd: number; qid: string; url?: string },
     body: object,
     options: QueryOptions,
   ): Promise<Record<string, unknown>> {
@@ -308,7 +304,7 @@ export class HelperSession {
     if (!session)
       throw new VaultError("Apple Passwords needs pairing", "locked")
     const smsg = await session.seal(body)
-    const payload = JSON.stringify({ QID: QUERY_IDS[request.cmd], SMSG: smsg })
+    const payload = JSON.stringify({ QID: qid, SMSG: smsg })
     let reply: HelperMessage
     try {
       reply = await this.port.request(
@@ -324,20 +320,37 @@ export class HelperSession {
     try {
       decoded = await session.open(payloadOf(reply).SMSG)
     } catch {
-      this.dropSession("The helper no longer accepts this session")
+      if (this.session === session)
+        this.dropSession("The helper no longer accepts this session")
       throw new VaultError("Apple Passwords needs pairing", "locked")
     }
-    const status = decoded.STATUS
-    if (status === QueryStatus.InvalidSession) {
+    if (
+      decoded.STATUS === QueryStatus.InvalidSession &&
+      this.session === session
+    )
       this.dropSession("The helper ended the session")
+    return decoded
+  }
+
+  /** Normal provider callers expect only a successful reply or an empty listing. */
+  async query(
+    request: { cmd: QueryCmd; url?: string },
+    body: object,
+    options: QueryOptions,
+  ): Promise<Record<string, unknown>> {
+    const decoded = await this.exchange(
+      { ...request, qid: QUERY_IDS[request.cmd] },
+      body,
+      options,
+    )
+    const status = decoded.STATUS
+    if (status === QueryStatus.InvalidSession)
       throw new VaultError("Apple Passwords needs pairing", "locked")
-    }
-    if (status !== QueryStatus.Success && status !== QueryStatus.NoResults) {
+    if (status !== QueryStatus.Success && status !== QueryStatus.NoResults)
       throw new VaultError(
         `Apple Passwords query failed with status ${String(status)}`,
         "apple.query",
       )
-    }
     return decoded
   }
 
