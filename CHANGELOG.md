@@ -1,5 +1,20 @@
 # Keyward changelog
 
+## [1.14.0](https://github.com/vika2603/keyward/releases/tag/v1.14.0) · 2026-12-29
+
+### Side panel
+
+- Choose **Settings → General → Toolbar icon opens → Side panel** to keep Keyward beside your tabs. The popup remains the default. The setting appears in browsers with side panel support.
+- The panel follows the active tab in its own window. Settings open inside the panel, and Back returns you to your list or tool.
+- In a wide panel, select a login or note to see its details beside the list. Drag the divider to adjust the width, double-click to reset it, or close the details to use the full width for the list.
+
+### Finding and updating logins
+
+- The popup and side panel share the same layout, with vault tabs above search. Click anywhere in a highlighted row to open its details. Copy buttons work independently.
+- Filter the current site's Passwords logins by username, email or nickname. Logins appear while Keyward checks which accounts have verification codes, and the list updates when the available codes change.
+- Clearing a search just before closing the popup now keeps it cleared when you reopen it.
+- Keyward reports when Apple Passwords cannot confirm an update. A move between vaults keeps the original login if the destination update was unconfirmed.
+
 ## [1.13.3](https://github.com/vika2603/keyward/releases/tag/v1.13.3) · 2026-12-29
 
 ### Finding logins in Passwords

@@ -1,5 +1,6 @@
 import { controlBrowserSaving } from "@/lib/browser-saving"
-import { senderKind, serveRequests } from "@/lib/messaging"
+import { diagnostics } from "@/lib/diagnostics"
+import { RequestRouter } from "@/lib/messaging"
 import {
   announceCodeChange,
   announceVaultLock,
@@ -12,19 +13,15 @@ import { loadVaultCrypto } from "@/lib/providers/bitwarden/sdk-loader"
 import { getSettings, settingsItem } from "@/lib/settings"
 import { supportsSidePanel } from "@/lib/side-panel"
 import { announceChanges } from "./announcements"
-import {
-  APPLE_PAIRING_PORT,
-  HTTP_AUTH_PORT,
-  PASSKEY_PORT,
-  VAULTS_CHANGED_KEY,
-} from "./api"
+import { VAULTS_CHANGED_KEY } from "./api"
 import { watchAutoLock } from "./auto-lock"
 import { CLEAR_CLIPBOARD_ALARM, clearClipboard } from "./clipboard"
 import { watchCodeSetup } from "./code-setup"
+import { ActivityMonitor } from "./diagnostics"
 import { errorCode } from "./error-code"
 import { fillFirst } from "./fill-shortcut"
 import { forgetFill } from "./filled-logins"
-import { createHandlers } from "./handlers"
+import { createHandlers, createPortHandlers } from "./handlers"
 import { HttpAuth } from "./http-auth"
 import { retireLegacyForwarding, whenInstalled } from "./install"
 import { refreshLockedPrompts } from "./locked-save"
@@ -34,7 +31,6 @@ import { menuSessions, promptSessions } from "./overlays"
 import { activeTab, sendToFrame } from "./page"
 import { PasskeyPrompt } from "./passkey-prompt"
 import { endChange } from "./password-change"
-import type { PopupPromptLifecycle } from "./popup-prompt"
 import { watchPopupSession } from "./popup-session"
 import { openPopup } from "./popup-window"
 import { Providers } from "./providers"
@@ -121,7 +117,11 @@ export function startBackground(): void {
     onCompleted: (details) => submissionGate.onCompleted(details),
     onErrorOccurred: (details) => submissionGate.onErrorOccurred(details),
   })
-  serveRequests(
+  const activity =
+    __KEYWARD_DEBUG__ && diagnostics
+      ? new ActivityMonitor(diagnostics)
+      : undefined
+  new RequestRouter(
     createHandlers(
       providers,
       { apple, bitwarden },
@@ -130,6 +130,14 @@ export function startBackground(): void {
       passkeyPrompt,
     ),
     errorCode,
+    activity?.middleware,
+  ).listen(
+    createPortHandlers({
+      helper: apple.helper,
+      httpAuth,
+      passkeyPrompt,
+      activity,
+    }),
   )
   // Only documents: `ScriptRequests` watches the far more frequent requests of scripts on demand.
   const submissionFilter: Browser.webRequest.RequestFilter = {
@@ -182,14 +190,30 @@ export function startBackground(): void {
       void refreshLockedPrompts(providers).catch(() => {})
     },
   )
+  const sessionLog = __KEYWARD_DEBUG__
+    ? diagnostics?.logger("apple", "helper")
+    : undefined
+  const vaultLog = __KEYWARD_DEBUG__
+    ? diagnostics?.logger("worker", "bitwarden")
+    : undefined
   let appleReady = false
   apple.helper.onChange((state) => {
+    if (__KEYWARD_DEBUG__ && sessionLog) {
+      const fields = {
+        phase: state.phase,
+        problem: state.problem,
+        hasError: !!state.error,
+      }
+      if (state.error) sessionLog.warn("apple.phase", { fields })
+      else sessionLog.info("apple.phase", { fields })
+    }
     if ((state.phase === "paired") === appleReady) return
     if (appleReady) void announceVaultLock(APPLE_VAULT_ID).catch(() => {})
     appleReady = state.phase === "paired"
     announce()
   })
   bitwarden.onChange((lockedVaultId) => {
+    if (__KEYWARD_DEBUG__ && lockedVaultId) vaultLog?.info("vault.locked")
     if (lockedVaultId) void announceVaultLock(lockedVaultId).catch(() => {})
     announce()
   })
@@ -197,35 +221,6 @@ export function startBackground(): void {
   apple.helper.onCodesChanged(() => {
     announce()
     void announceCodeChange().catch(() => {})
-  })
-
-  const promptPorts = new Map<string, PopupPromptLifecycle>([
-    [HTTP_AUTH_PORT, httpAuth],
-    [PASSKEY_PORT, passkeyPrompt],
-  ])
-  let pairingViews = 0
-  browser.runtime.onConnect.addListener((port) => {
-    const prompt = promptPorts.get(port.name)
-    if (prompt) {
-      if (!port.sender || senderKind(port.sender) !== "popup") {
-        port.disconnect()
-        return
-      }
-      port.onDisconnect.addListener(prompt.showing())
-      return
-    }
-    if (port.name !== APPLE_PAIRING_PORT) return
-    if (!port.sender || senderKind(port.sender) !== "popup") {
-      port.disconnect()
-      return
-    }
-    pairingViews++
-    port.onDisconnect.addListener(() => {
-      pairingViews--
-      const viewsOpen = () => pairingViews > 0
-      if (!viewsOpen())
-        void apple.helper.cancelPairing(viewsOpen).catch(() => {})
-    })
   })
 
   void getSettings().then((settings) => {

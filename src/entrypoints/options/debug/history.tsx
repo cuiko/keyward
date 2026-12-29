@@ -20,7 +20,8 @@ import {
   useTransientValue,
 } from "@/hooks/use-transient-value"
 import { isRecord } from "@/lib/guards"
-import { QueryStatus } from "@/lib/providers/apple/protocol"
+import { HelperCapabilities } from "@/lib/providers/apple/helper-capabilities"
+import { Cmd, QueryStatus } from "@/lib/providers/apple/protocol"
 import { cn } from "@/lib/utils"
 import { Card } from "../parts"
 import { Compare } from "./compare"
@@ -64,6 +65,24 @@ function responseTitle(entry: Entry) {
   const text = labels()
   if (entry.status !== "success" || !isRecord(entry.response))
     return text.response
+  if (
+    entry.request.kind === "rawPlain" &&
+    entry.request.cmd === Cmd.Hello &&
+    entry.response.cmd === Cmd.Hello
+  ) {
+    const { operatingSystem, automaticStrongPasswordSupport } =
+      new HelperCapabilities(entry.response.capabilities)
+    const parts = [text.response]
+    if (operatingSystem) {
+      const { name, majorVersion, minorVersion } = operatingSystem
+      parts.push(
+        `${name === "macos" ? "macOS" : name} ${majorVersion}.${minorVersion}`,
+      )
+    }
+    if (automaticStrongPasswordSupport !== undefined)
+      parts.push(`${text.strongPasswordFlag} ${automaticStrongPasswordSupport}`)
+    return parts.join(" · ")
+  }
   const code = entry.response.STATUS
   if (typeof code !== "number") return text.response
   const title = `${text.response} · STATUS ${code}`
@@ -166,16 +185,6 @@ const LogEntry = memo(function LogEntryView({
           {previous && status !== "running" && (
             <Compare key={previous.id} previous={previous} entry={entry} />
           )}
-          {request.kind === "rawPost" && (
-            <RequestJson title={text.request} request={request} />
-          )}
-          {entry.status === "running" && (
-            <p className="px-4 py-3 text-xs text-muted-foreground">
-              {"cmd" in request && request.kind !== "rawPost"
-                ? text.runningHint
-                : text.running}
-            </p>
-          )}
           {entry.status === "success" && (
             <Json title={responseTitle(entry)} value={entry.response} />
           )}
@@ -187,14 +196,7 @@ const LogEntry = memo(function LogEntryView({
               {text.cancelledHint}
             </p>
           )}
-          {entry.status === "sent" && (
-            <p className="px-4 py-3 text-xs text-muted-foreground">
-              {text.postHint}
-            </p>
-          )}
-          {request.kind !== "rawPost" && (
-            <RequestJson title={text.request} request={request} />
-          )}
+          <RequestJson title={text.request} request={request} />
         </div>
       </CollapsibleContent>
     </Collapsible>
@@ -269,10 +271,7 @@ export function History({
         className="max-h-[max(26rem,calc(100svh-16rem))] min-h-0 flex-1 overflow-y-auto @min-[54rem]/page:max-h-none"
       >
         {previewing && (
-          <section
-            className="flex flex-col gap-3 p-4"
-            aria-label={text.previewTitle}
-          >
+          <section className="p-4" aria-label={text.previewTitle}>
             {preview ? (
               <div className="rounded-lg border bg-canvas/60">
                 <RequestJson title={text[preview.kind]} request={preview} />
@@ -282,10 +281,6 @@ export function History({
                 {text.invalidPreview}
               </p>
             )}
-            <p className="text-xs leading-5 text-muted-foreground">
-              {!entries.length && <span>{text.empty} · </span>}
-              {text.previewNote}
-            </p>
           </section>
         )}
         <div hidden={previewing}>

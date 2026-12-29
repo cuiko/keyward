@@ -2,7 +2,7 @@ import { GlobeIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { type IconTone, iconToneOf, isGreyIcon } from "@/lib/icon-tone"
 import { cn } from "@/lib/utils"
-import { cachedFavicon, lookupFavicon } from "./favicon"
+import { faviconCache } from "./favicon"
 
 interface IconLook {
   tone: IconTone
@@ -35,11 +35,11 @@ function useFavicon(host: string | undefined): string | null | undefined {
     host: string
     found: string | null
   } | null>(null)
-  const cached = host ? cachedFavicon(host) : null
+  const cached = host ? faviconCache.cached(host) : null
   useEffect(() => {
     if (!host || cached !== undefined) return
     let current = true
-    void lookupFavicon(host).then((found) => {
+    void faviconCache.lookup(host).then((found) => {
       if (current) setLooked({ host, found })
     })
     return () => {

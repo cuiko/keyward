@@ -90,7 +90,17 @@ describe("passwordIn", () => {
     }
   })
 
-  it("reports no password when the helper holds none for the login", () => {
+  it.each([null, "", 0, {}, false])(
+    "ignores unusable PWD %j on the selected login",
+    (PWD) => {
+      const login = { USR: "sample", sites: ["example.test"], PWD }
+      expect(
+        passwordIn({ Entries: [login] }, "sample", "example.test"),
+      ).toBeNull()
+    },
+  )
+
+  it("reports no password when the reply contains none", () => {
     expect(
       passwordIn({ STATUS: 0, Entries: [entry("me")] }, "me", "github.com"),
     ).toBeNull()
@@ -98,6 +108,26 @@ describe("passwordIn", () => {
       passwordIn({ STATUS: 0, Entries: [entry("me", "")] }, "me", "github.com"),
     ).toBeNull()
     expect(passwordIn({ STATUS: 3 }, "me", "github.com")).toBeNull()
+  })
+
+  it("resolves the login before interpreting null or comparing passwords", () => {
+    const site = "primary.example.test"
+    const empty = { USR: "demo", sites: [site], PWD: null }
+    const shared = {
+      USR: "demo",
+      sites: ["other.example.test", site],
+      PWD: "other",
+    }
+    const read = (...Entries: object[]) =>
+      passwordIn({ STATUS: 0, Entries }, "demo", site)
+    expect(read(empty)).toBeNull()
+    expect(read(shared, empty)).toBeNull()
+    expect(read(empty, { ...empty, PWD: " " })).toBe(" ")
+    expect(read({ ...empty, PWD: "Not Included" })).toBe("Not Included")
+    expect(
+      read(empty, { ...empty, PWD: "a" }, { ...empty, PWD: "b" }),
+    ).toBeUndefined()
+    expect(read({ ...empty, USR: "other" })).toBeUndefined()
   })
 
   it("does not judge the login from an answer about other logins", () => {

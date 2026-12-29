@@ -1,6 +1,10 @@
 import { ArrowRightLeftIcon, InfoIcon } from "lucide-react"
 import { type ReactNode, useEffect, useId, useState } from "react"
-import { callBackground, type TransferTarget } from "@/background/api"
+import {
+  callBackground,
+  type TransferLoginResult,
+  type TransferTarget,
+} from "@/background/api"
 import { BrandIcon, vaultLabel } from "@/components/keyward/brand-icon"
 import { BusyButton } from "@/components/keyward/busy-button"
 import { FormField } from "@/components/keyward/form-field"
@@ -255,12 +259,17 @@ function finishTransfer(
   target: VaultInfo,
   result: {
     moved: boolean
-    outcome?: "created" | "updated"
+    outcome?: TransferLoginResult["outcome"]
     originalKept?: boolean
   },
   leave: { onBack: () => void; onMoved: () => void },
 ): void {
   const vault = vaultLabel(target)
+  if (result.outcome === "unconfirmed") {
+    notify(t("error.apple.saveUnconfirmed"))
+    leave.onBack()
+    return
+  }
   if (result.moved) {
     notify(t("popup.transfer.moved", { vault }), "success")
     leave.onMoved()
@@ -327,7 +336,7 @@ export function TransferView({
         importTotp: choice.importTotp,
         attempt: attemptFor(transferId, selected.vault, choice.folderId),
       })
-      if (result.totpSetupRequested) {
+      if (result.totpSetupRequested && result.outcome !== "unconfirmed") {
         notify(t("popup.transfer.codeSetupRequested"), "success")
         onBack()
       } else {

@@ -1,7 +1,5 @@
-import {
-  createForwardedAlias,
-  type ForwardingService,
-} from "@/lib/email-forwarding"
+import type { ForwardingService } from "@/lib/email-forwarding"
+import { createForwardedAlias } from "@/lib/email-forwarding-api"
 import { forwardingItem } from "@/lib/forwarding-settings"
 import { addShownNow } from "./history"
 

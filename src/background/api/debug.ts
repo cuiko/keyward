@@ -1,5 +1,7 @@
 import type { AppleState } from "@/lib/providers/apple/helper-session"
 
+export const HELPER_NOTIFICATIONS_PORT = "debug.helper-notifications"
+
 export type SessionRequest =
   | { kind: "state" | "refresh" | "startPairing" | "cancelPairing" | "lock" }
   | { kind: "submitCode"; code: string }

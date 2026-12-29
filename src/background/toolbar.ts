@@ -1,4 +1,5 @@
 import { storage } from "wxt/utils/storage"
+import { diagnostics } from "@/lib/diagnostics"
 import { getSettings } from "@/lib/settings"
 import type { VaultView } from "./api"
 import { activeTab, webPage } from "./page"
@@ -64,6 +65,9 @@ export function watchToolbar(
   void browser.action.setBadgeBackgroundColor({ color: BADGE_COLOR })
   void browser.action.setBadgeTextColor?.({ color: BADGE_TEXT_COLOR })
 
+  const log = __KEYWARD_DEBUG__
+    ? diagnostics?.logger("worker", "toolbar")
+    : undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let ready: boolean | null = null
   /** Counts refreshes; one that finishes after a later one started is dropped. */
@@ -93,10 +97,15 @@ export function watchToolbar(
       previous.generation === readGeneration &&
       previous.tabId === tab?.id &&
       previous.url === tab?.url
+    if (__KEYWARD_DEBUG__ && readsSamePage && diagnostics?.enabled)
+      log?.debug("toolbar.reuse", { host: webPage(tab?.url)?.hostname })
     const vaults = readsSamePage
       ? previous.vaults
       : await providers.loginsForPage(webPage(tab?.url), { passive: true })
-    if (refreshId !== refreshes) return false
+    if (refreshId !== refreshes) {
+      if (__KEYWARD_DEBUG__) log?.debug("toolbar.superseded")
+      return false
+    }
     if (!readsSamePage) {
       lastRead = {
         tabId: tab?.id,

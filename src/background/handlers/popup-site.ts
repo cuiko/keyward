@@ -10,6 +10,7 @@ import {
 } from "@/lib/site"
 import type { BackgroundApi } from "../api"
 import { clearLoginChoices, loginHint, setLoginHint } from "../login-method"
+import { clearPopupSearch } from "../popup-session"
 import type { Providers } from "../providers"
 import { isPaused, pauseSite } from "../site-pause"
 import { setPinned, setSiteRanking } from "../site-pins"
@@ -93,6 +94,7 @@ export function popupSiteHandlers(providers: Providers) {
                       }),
                     }
                   : undefined,
+                __KEYWARD_DEBUG__ ? sender.activityId : undefined,
               ),
           page && tabId !== undefined && isPaused(tabId, page.hostname),
         ])
@@ -106,6 +108,13 @@ export function popupSiteHandlers(providers: Providers) {
             : null,
           vaults,
         }
+      },
+    },
+    "popup.clearSearch": {
+      allow: popupOnly,
+      handle: async ({ searchId }) => {
+        await clearPopupSearch(requireText(searchId, "searchId", 36))
+        return null
       },
     },
     "popup.resume": {

@@ -11,11 +11,11 @@
  * again, so a passing fault keeps no later sync out of it.
  */
 
+import { createStore, del, get, set } from "idb-keyval"
 import { isRecord } from "@/lib/guards"
 
-const DATABASE_NAME = "keyward"
-const DATABASE_VERSION = 1
-const STORE_NAME = "bitwardenSyncs"
+// Keep the existing v1 database, store and out-of-line account keys.
+const syncs = createStore("keyward", "bitwardenSyncs")
 
 /** One account's synced data; `version` names this copy and changes with every write. */
 export interface SyncPayload {
@@ -27,45 +27,6 @@ function isSyncPayload(value: unknown): value is SyncPayload {
   return (
     isRecord(value) && typeof value.version === "string" && isRecord(value.data)
   )
-}
-
-let opened: Promise<IDBDatabase> | null = null
-
-function openDatabase(): Promise<IDBDatabase> {
-  opened ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION)
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(STORE_NAME)
-    }
-    request.onsuccess = () => {
-      const database = request.result
-      // The browser closes the connection when the extension's site data is cleared.
-      database.onclose = () => {
-        opened = null
-      }
-      resolve(database)
-    }
-    request.onerror = () => reject(request.error)
-  }).catch((error: unknown) => {
-    opened = null
-    throw error
-  })
-  return opened
-}
-
-/** Runs one request in a transaction of its own; settles once the transaction has. */
-async function inTransaction<T>(
-  mode: IDBTransactionMode,
-  operation: (store: IDBObjectStore) => IDBRequest<T>,
-): Promise<T> {
-  const database = await openDatabase()
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(STORE_NAME, mode)
-    const request = operation(transaction.objectStore(STORE_NAME))
-    transaction.oncomplete = () => resolve(request.result)
-    transaction.onerror = () => reject(transaction.error)
-    transaction.onabort = () => reject(transaction.error)
-  })
 }
 
 /**
@@ -80,9 +41,7 @@ export async function loadPayload(
   const held = unstored.get(accountId)
   if (held) return held
   try {
-    const stored = await inTransaction("readonly", (store) =>
-      store.get(accountId),
-    )
+    const stored = await get<unknown>(accountId, syncs)
     return isSyncPayload(stored) ? stored : null
   } catch {
     return null
@@ -94,7 +53,7 @@ export async function savePayload(
   payload: SyncPayload,
 ): Promise<void> {
   try {
-    await inTransaction("readwrite", (store) => store.put(payload, accountId))
+    await set(accountId, payload, syncs)
     unstored.delete(accountId)
   } catch {
     unstored.set(accountId, payload)
@@ -118,7 +77,9 @@ export async function storeHeldPayload(accountId: string): Promise<void> {
  */
 export async function removePayload(accountId: string): Promise<void> {
   unstored.delete(accountId)
-  await inTransaction("readwrite", (store) => store.delete(accountId)).catch(
-    () => {},
-  )
+  try {
+    await del(accountId, syncs)
+  } catch {
+    // The account was already removed. A database failure must not block sign-out.
+  }
 }

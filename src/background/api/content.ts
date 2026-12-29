@@ -1,4 +1,5 @@
 import type { FieldChoice, FieldRule } from "@/lib/field-roles"
+import { isRecord } from "@/lib/guards"
 import type { Language } from "@/lib/i18n/language"
 import type { HintPosition, LoginMethod, MethodHint } from "@/lib/login-method"
 import type {
@@ -37,12 +38,25 @@ export interface ContentConfig {
   language: Language
 }
 
-/** Messages the background sends to content scripts in a given frame. */
-export type ContentMessage =
+type InspectedField = {
+  token: string
+  kind: "username" | "password" | "code"
+}
+
+type Command<Result, Fields = unknown> = {
+  fields: Fields
+  result: Result
+}
+
+type Notice<Fields = unknown> = Command<undefined, Fields>
+
+/** Background → frame. Fields stay alongside `type` on the wire. */
+type ContentProtocol = {
   /** Fetch this frame's new configuration without sharing the changed storage values. */
-  | { type: "config.changed" }
-  | {
-      type: "fill"
+  "config.changed": Notice
+  fill: Command<
+    boolean,
+    {
       origin: string
       username: string
       password: string
@@ -50,50 +64,98 @@ export type ContentMessage =
       fields: FillField[]
       autoSubmit: boolean
     }
-  /**
-   * Whether a `fill` sent now would have a password field to fill, answered with a boolean. The
-   * form of the first step of a two-step sign-in has none, and no password is read for it.
-   */
-  | { type: "fillsPassword" }
-  | { type: "fillCode"; origin: string; code: string; token?: string }
+  >
+  /** The first step of a two-step sign-in has no password field, so no password is read for it. */
+  fillsPassword: Command<boolean>
+  fillCode: Notice<{ origin: string; code: string; token?: string }>
   /** With no value, only check that the original field can still receive an alias. */
-  | {
-      type: "fillRegistrationField"
+  fillRegistrationField: Command<
+    boolean,
+    {
       origin: string
       token: string
       field: "username" | "email"
       value?: string
     }
-  | { type: "fillNew"; origin: string; password: string; token?: string }
-  /** What the fields `fillNew` would fill set for a password, answered with `FieldRules` or null. */
-  | { type: "newPasswordRules" }
-  /** Identifier (`id`, `name`, label, etc.) of the right-clicked or focused editable control. */
-  | { type: "elementIdentifier" }
-  | {
-      type: "setFieldRole"
-      role: FieldChoice
-      origin: string
-    }
-  | { type: "fieldRoleSaved"; origin: string; role: FieldChoice }
-  | { type: "inspectField"; origin: string }
-  | {
-      type: "fillField"
-      origin: string
-      token: string
-      kind: "username" | "password" | "code"
-      value: string
-    }
-  | { type: "cycleHint"; origin: string; index: number; total: number }
-  | { type: "usePasskey" }
-  | { type: "resolvePasskey"; credential: SerializedGetResult }
-  | { type: "menu.resize"; token: string; height: number }
-  | { type: "menu.close"; token: string; focusField?: boolean }
-  | { type: "menu.focusField"; token: string }
-  | { type: "prompt.show"; token: string }
-  | { type: "prompt.resize"; height: number }
-  | { type: "prompt.close" }
-  | { type: "prompt.focus" }
-  | { type: "fieldInfo" }
+  >
+  fillNew: Command<
+    boolean,
+    { origin: string; password: string; token?: string }
+  >
+  /** What the fields `fillNew` would fill set for a password. */
+  newPasswordRules: Command<FieldRules | null>
+  /** Identifier of the right-clicked or focused editable control. */
+  elementIdentifier: Command<string | null>
+  setFieldRole: Command<
+    string | false | null,
+    { origin: string; role: FieldChoice }
+  >
+  fieldRoleSaved: Command<boolean, { origin: string; role: FieldChoice }>
+  inspectField: Command<InspectedField | false, { origin: string }>
+  fillField: Command<
+    boolean,
+    InspectedField & { origin: string; value: string }
+  >
+  cycleHint: Command<boolean, { origin: string; index: number; total: number }>
+  usePasskey: Notice
+  resolvePasskey: Notice<{ credential: SerializedGetResult }>
+  "menu.resize": Notice<{ token: string; height: number }>
+  "menu.close": Notice<{ token: string; focusField?: boolean }>
+  "menu.focusField": Notice<{ token: string }>
+  "prompt.show": Notice<{ token: string }>
+  "prompt.resize": Notice<{ height: number }>
+  "prompt.close": Notice
+  "prompt.focus": Notice
+  fieldInfo: Command<FieldInfo>
+}
+
+export type ContentMethod = keyof ContentProtocol
+
+export type ContentMessage<K extends ContentMethod = ContentMethod> = {
+  [P in K]: { type: P } & ContentProtocol[P]["fields"]
+}[K]
+
+export type ContentResult<K extends ContentMethod> =
+  ContentProtocol[K]["result"]
+
+/** Notices and commands unknown to an older content script both receive null. */
+export type ContentReply<K extends ContentMethod> = NonNullable<
+  ContentResult<K>
+> | null
+
+export type ContentHandlers = {
+  [K in ContentMethod]: (message: ContentMessage<K>) => ContentResult<K>
+}
+
+export const CONTENT_MESSAGE = "keywardContent"
+
+export function contentEnvelope<K extends ContentMethod>(
+  message: ContentMessage<K>,
+) {
+  return { [CONTENT_MESSAGE]: 1, ...message } as const
+}
+
+type ContentEnvelope = Record<string, unknown> & { [CONTENT_MESSAGE]: 1 }
+
+export function isContentMessage(message: unknown): message is ContentEnvelope {
+  return isRecord(message) && message[CONTENT_MESSAGE] === 1
+}
+
+/** Only called for messages from our background. A newer sender may use an unknown command. */
+export function handleContentMessage(
+  handlers: ContentHandlers,
+  message: ContentEnvelope,
+) {
+  if (
+    typeof message.type !== "string" ||
+    !Object.hasOwn(handlers, message.type)
+  )
+    return null
+  function dispatch<K extends ContentMethod>(command: ContentMessage<K>) {
+    return handlers[command.type](command) ?? null
+  }
+  return dispatch(message as ContentEnvelope & ContentMessage)
+}
 
 export interface FieldInfo {
   /** Absent on tabs that still run an older content script. */

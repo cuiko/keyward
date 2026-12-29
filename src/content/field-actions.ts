@@ -1,4 +1,4 @@
-import type { ContentMessage } from "@/background/api"
+import type { ContentMessage, ContentResult } from "@/background/api"
 import type { Language } from "@/lib/i18n/language"
 import { markOwnHost } from "./deep-dom"
 import { FieldIndex } from "./field-finder"
@@ -7,16 +7,8 @@ import type { FieldTracker } from "./field-tracker"
 import { type FillHandlers, isSandboxedFrame } from "./fill-handlers"
 import type { InlineMenu } from "./overlays"
 
-type Action = Extract<
-  ContentMessage,
-  {
-    type:
-      | "inspectField"
-      | "fillField"
-      | "setFieldRole"
-      | "fieldRoleSaved"
-      | "cycleHint"
-  }
+export type FieldAction = ContentMessage<
+  "inspectField" | "fillField" | "setFieldRole" | "fieldRoleSaved" | "cycleHint"
 >
 
 /** A native menu may outlive focus, a framework re-render or a system confirmation. */
@@ -73,7 +65,8 @@ export class FieldActions {
       )
     return filled
   }
-  handle(message: Action) {
+  handle<M extends FieldAction>(message: M): ContentResult<M["type"]>
+  handle(message: FieldAction): ContentResult<FieldAction["type"]> {
     if (message.origin !== location.origin || isSandboxedFrame()) return false
     if (message.type === "fieldRoleSaved") {
       if (message.role === "auto")

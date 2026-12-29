@@ -42,6 +42,9 @@ jobs:
       - name: Lint, typecheck & unit tests
         run: pnpm check
 
+      - name: Debug unit tests
+        run: pnpm test:debug
+
       - name: Cache DuckDuckGo form corpus
         uses: actions/cache@v6
         with:
@@ -104,6 +107,11 @@ jobs:
 
       - name: Run full-plugin E2E test suite
         run: pnpm test:e2e
+        env:
+          KEYWARD_UI_SHOTS_DIR: ${{ runner.temp }}/ui-shots
+
+      - name: Test debug-only views and the offscreen document
+        run: pnpm test:e2e:debug
         env:
           KEYWARD_UI_SHOTS_DIR: ${{ runner.temp }}/ui-shots
 

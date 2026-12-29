@@ -65,20 +65,21 @@ async function completeDeferredSave(
   const target = providers.providerOf(vaultId)
   // Only the chosen vault was compared, so at most its own login is to be updated.
   const [update] = decision.updates
+  let confirmed = true
   if (update) {
     if (update.vaultId !== vaultId)
       throw new VaultError(
         "The selected vault does not hold that login",
         "unknownLogin",
       )
-    await target.update(vaultId, update.loginId, login)
+    confirmed = (await target.update(vaultId, update.loginId, login)).confirmed
   } else {
     const targets = await promptTargets(providers, page)
     if (!targets.some((candidate) => candidate.id === vaultId))
       throw new VaultError("The chosen place is not available", "unknownVault")
     await target.save(vaultId, login, session.saveAttempt)
   }
-  await forgetGenerated(session.tabId)
+  if (confirmed) await forgetGenerated(session.tabId)
   await closePrompt(session.tabId)
 }
 

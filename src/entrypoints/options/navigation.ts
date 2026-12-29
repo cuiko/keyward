@@ -20,3 +20,7 @@ export function navigate(hash: string): void {
 export function debugTitle() {
   return currentLanguage() === "zh-CN" ? "协议调试" : "Protocol debug"
 }
+
+export function activityTitle() {
+  return currentLanguage() === "zh-CN" ? "插件调试" : "Extension debug"
+}

@@ -1,4 +1,4 @@
-import type { ContentMessage } from "@/background/api"
+import type { ContentMessage as Message } from "@/background/api"
 import type { FieldRules } from "@/lib/password-rules"
 import { deepActiveElement } from "./deep-dom"
 import {
@@ -18,11 +18,6 @@ import {
   submitFor,
 } from "./fill-dom"
 import type { InlineMenu } from "./overlays"
-
-type Message<T extends ContentMessage["type"]> = Extract<
-  ContentMessage,
-  { type: T }
->
 
 /** A field that may anchor a fill, and the check it must pass; without a check it is taken as it is. */
 type Candidate = readonly [

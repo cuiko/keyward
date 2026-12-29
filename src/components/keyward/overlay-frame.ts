@@ -7,85 +7,25 @@ import {
   useSyncExternalStore,
 } from "react"
 import { type BackgroundApi, callBackground } from "@/background/api"
-import { recordAt } from "@/lib/guards"
+import { OverlayChannel } from "@/lib/overlay-protocol"
 
-let resolvedToken: string | null = null
-
-/**
- * The session token the content script posts to the frame it created. Registered when the page's
- * script first runs, before the frame's load event, at which the content script posts it.
- */
-const token = new Promise<string>((resolve) => {
-  addEventListener("message", (event) => {
-    const value = (event.data as { keywardOverlay?: unknown } | null)
-      ?.keywardOverlay
-    if (event.source === parent && typeof value === "string") {
-      resolvedToken = value
-      resolve(value)
-    }
-  })
+// The host posts the initial query right after the token, often before React renders.
+const channel = new OverlayChannel(parent, (height) => {
+  document.documentElement.style.setProperty("--menu-max-height", `${height}px`)
 })
+addEventListener("message", channel.receive)
 
-addEventListener("message", (event) => {
-  if (event.source !== parent || resolvedToken === null) return
-  const size = recordAt(event.data, "keywardMenuSize")
-  if (size?.token !== resolvedToken) return
-  const height = size.maxHeight
-  if (typeof height === "number" && Number.isFinite(height) && height >= 0) {
-    document.documentElement.style.setProperty(
-      "--menu-max-height",
-      `${height}px`,
-    )
-  }
-})
+const subscribeToQuery = (listener: () => void) =>
+  channel.subscribe("query", listener)
 
-let fieldQuery = ""
-const fieldQueryListeners = new Set<() => void>()
-
-// Listening from the start keeps a query posted right after the token, before React has rendered.
-addEventListener("message", (event) => {
-  const message = (event.data as { keywardOverlayQuery?: unknown } | null)
-    ?.keywardOverlayQuery
-  if (event.source !== parent || typeof message !== "object" || !message) return
-  if (!("token" in message) || !("query" in message)) return
-  const { token: sentToken, query } = message
-  const isFromHost = resolvedToken !== null && sentToken === resolvedToken
-  if (!isFromHost || typeof query !== "string") return
-  fieldQuery = query
-  for (const listener of fieldQueryListeners) listener()
-})
-
-/**
- * What the user has typed into the field under the menu, as the content script posts it with the
- * session token; empty when the menu should list everything.
- */
+/** The field under the menu can narrow its list even before the iframe receives focus. */
 export function useFieldQuery(): string {
-  return useSyncExternalStore(
-    (listener) => {
-      fieldQueryListeners.add(listener)
-      return () => fieldQueryListeners.delete(listener)
-    },
-    () => fieldQuery,
-  )
+  return useSyncExternalStore(subscribeToQuery, channel.getQuery)
 }
 
-/**
- * Runs `onFocus` when the content script moves focus here from the field on ArrowDown, proven by
- * the session token so a page calling `iframe.focus()` cannot select an item.
- */
+/** Focus from the host's ArrowDown, as distinct from a page calling iframe.focus(). */
 export function onOverlayFocus(onFocus: () => void): () => void {
-  const listener = (event: MessageEvent) => {
-    const value = (event.data as { keywardOverlayFocus?: unknown } | null)
-      ?.keywardOverlayFocus
-    if (
-      event.source === parent &&
-      resolvedToken !== null &&
-      value === resolvedToken
-    )
-      onFocus()
-  }
-  addEventListener("message", listener)
-  return () => removeEventListener("message", listener)
+  return channel.subscribe("focus", onFocus)
 }
 
 type OverlayRequest = {
@@ -103,7 +43,7 @@ export async function callOverlay<K extends OverlayRequest>(
 ): Promise<BackgroundApi[K]["result"]> {
   return callBackground(type, {
     ...payload,
-    token: await token,
+    token: await channel.token,
   } as BackgroundApi[K]["payload"])
 }
 
@@ -223,21 +163,18 @@ export function useClickGuard(
       } as IntersectionObserverInit,
     )
     observer.observe(element)
-    const onMoved = (event: MessageEvent) => {
-      const moved = (event.data as { keywardOverlayMoved?: unknown } | null)
-        ?.keywardOverlayMoved
-      if (event.source !== parent || !moved || since.current === null) return
+    const stopWatchingMoves = channel.subscribe("moved", () => {
+      if (since.current === null) return
       refresh(performance.now())
       cancelWait.current?.(true)
-    }
-    addEventListener("message", onMoved)
+    })
     return () => {
       element.removeEventListener("click", onClick, { capture: true })
       clearTimeout(clearTimer)
       activation.current = null
       observer.disconnect()
       refresh(null)
-      removeEventListener("message", onMoved)
+      stopWatchingMoves()
       cancelWait.current?.(false)
     }
   }, [ref, shown, onVisibilityChange, settleMs])

@@ -17,6 +17,7 @@ import {
 import { Announcer } from "@/components/keyward/announcer"
 import { isRecord } from "@/lib/guards"
 import { RequestError } from "@/lib/messaging"
+import { announceCodeChange } from "@/lib/popup-session"
 import type { LoginSummary } from "@/lib/providers/types"
 import { App } from "./App"
 
@@ -271,6 +272,30 @@ describe("inline menu", () => {
     expect(await screen.findByText("alex")).toBeTruthy()
     expect(screen.queryByText("Loading…")).toBeNull()
   })
+
+  it.each(["code", "login"] as const)(
+    "refreshes only an open code menu on a code change (%s)",
+    async (kind) => {
+      const accounts = (name: string): VaultView => ({
+        ...vault(["sample", name, "Example"]),
+        id: "apple",
+        kind: "apple",
+      })
+      showMenu({ kind, vaults: [accounts("first-user")] })
+      await screen.findByRole("menuitem", { name: /first-user/ })
+      overlay.answer = () => ({
+        host: "nas.example",
+        kind,
+        vaults: [accounts("second-user")],
+      })
+      await act(async () => announceCodeChange())
+      if (kind === "code") {
+        await screen.findByRole("menuitem", { name: /second-user/ })
+        expect(screen.queryByText("first-user")).toBeNull()
+      } else expect(requested("menu.state")).toHaveLength(1)
+      expect(requested("menu.fill")).toHaveLength(0)
+    },
+  )
 
   it("says that a chosen code is on its way when it takes a moment", async () => {
     const filled = Promise.withResolvers<null>()

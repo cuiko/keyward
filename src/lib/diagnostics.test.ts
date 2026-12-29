@@ -1,0 +1,290 @@
+import { describe, expect, it } from "vitest"
+import {
+  activityReport,
+  activityText,
+} from "@/entrypoints/options/debug/activity-report"
+import {
+  Diagnostics,
+  MAX_ENTRIES,
+  MEBIBYTE,
+  summarizeReply,
+} from "./diagnostics"
+
+const activity = {
+  channel: "http",
+  source: "bitwarden",
+  operation: "vault.sync",
+} as const
+
+describe("Diagnostics", () => {
+  it("starts disabled and lets operations run without keeping a trace", async () => {
+    const journal = new Diagnostics()
+    expect(journal.begin(activity)).toBeUndefined()
+    journal.event(activity)
+    journal.request("search", "popup", { query: "sample" })
+    await expect(journal.track(activity, async () => 42)).resolves.toBe(42)
+    expect(journal.snapshot).toEqual({
+      recording: false,
+      limitMb: 5,
+      bytesUsed: 0,
+      entries: [],
+      dropped: 0,
+    })
+  })
+
+  it("finishes overlapping requests in reverse order without moving rows or changing events", () => {
+    const journal = new Diagnostics()
+    journal.setRecording(true)
+    const first = journal.begin(activity)
+    journal.event({
+      channel: "worker",
+      source: "background",
+      operation: "ready",
+    })
+    const second = journal.begin(activity)
+    expect(journal.snapshot.entries.map(({ status }) => status)).toEqual([
+      "pending",
+      "event",
+      "pending",
+    ])
+    second?.finish({ status: "error", httpStatus: 503, error: "http" })
+    first?.finish({ status: "ok", httpStatus: 200 })
+    expect(journal.snapshot.entries).toMatchObject([
+      {
+        id: second?.id,
+        status: "error",
+        httpStatus: 503,
+        durationMs: expect.any(Number),
+      },
+      { status: "event", operation: "ready" },
+      {
+        id: first?.id,
+        status: "ok",
+        httpStatus: 200,
+        durationMs: expect.any(Number),
+      },
+    ])
+  })
+
+  it("freezes pending entries on stop while returning the original operation result", async () => {
+    const journal = new Diagnostics()
+    journal.setRecording(true)
+    const pending = Promise.withResolvers<object>()
+    const operation = journal.track(activity, () => pending.promise)
+    journal.setRecording(false)
+    const stopped = journal.snapshot
+    expect(stopped.entries).toMatchObject([{ status: "stopped" }])
+    journal.setRecording(true)
+    const result = { sample: true }
+    pending.resolve(result)
+    await expect(operation).resolves.toBe(result)
+    expect(journal.snapshot.entries).toEqual(stopped.entries)
+  })
+
+  it("never restores a cleared or evicted row when its request finishes late", () => {
+    const journal = new Diagnostics()
+    journal.setRecording(true)
+    const evicted = journal.begin(activity)
+    for (let index = 0; index < MAX_ENTRIES; index++) journal.event(activity)
+    evicted?.finish({ status: "ok" })
+    expect(journal.snapshot.dropped).toBe(1)
+    expect(journal.snapshot.entries).toHaveLength(MAX_ENTRIES)
+    expect(
+      journal.snapshot.entries.every(({ status }) => status === "event"),
+    ).toBe(true)
+    const cleared = journal.begin(activity)
+    journal.clear()
+    const current = journal.begin(activity)
+    cleared?.finish({ status: "error", error: "failed" })
+    expect(journal.snapshot).toMatchObject({
+      recording: true,
+      dropped: 0,
+      entries: [{ id: current?.id, status: "pending" }],
+    })
+  })
+
+  it("measures UTF-8 on replacement, trims oldest first and ignores late replies", () => {
+    const journal = new Diagnostics()
+    journal.setRecording(true)
+    const row = { ...activity, host: "测".repeat(150_000) }
+    const pending = journal.begin(row)
+    journal.event(row)
+    const last = journal.begin(row)
+    const measure = () =>
+      journal.snapshot.entries.reduce(
+        (sum, entry) =>
+          sum + new TextEncoder().encode(JSON.stringify(entry)).length,
+        0,
+      )
+    expect(journal.snapshot.bytesUsed).toBe(measure())
+    journal.setLimit(1)
+    expect(journal.snapshot.bytesUsed).toBeLessThan(MEBIBYTE)
+    expect(journal.snapshot.dropped).toBe(1)
+    pending?.finish({ status: "ok" })
+    expect(journal.snapshot.entries.map((entry) => entry.id)).toEqual([3, 2])
+    last?.finish({ status: "ok", host: "测".repeat(220_000) })
+    expect(journal.snapshot.entries.map((entry) => entry.id)).toEqual([3])
+    expect(journal.snapshot.bytesUsed).toBe(measure())
+    journal.setLimit(10)
+    expect(journal.snapshot.dropped).toBe(2)
+    journal.begin(activity)
+    journal.setRecording(false)
+    expect(journal.snapshot.bytesUsed).toBe(measure())
+    journal.clear()
+    expect(journal.snapshot).toMatchObject({
+      limitMb: 10,
+      bytesUsed: 0,
+      dropped: 0,
+    })
+  })
+
+  it("marks only unfinished requests as interrupted on worker restart", () => {
+    const previous = new Diagnostics()
+    previous.setRecording(true)
+    const done = previous.begin(activity)
+    done?.finish({ status: "ok" })
+    const pending = previous.begin(activity)
+    const restored = new Diagnostics()
+    restored.restore(previous.snapshot)
+    expect(restored.snapshot).toMatchObject({
+      recording: true,
+      entries: [
+        { operation: "worker.restart", status: "event" },
+        { id: pending?.id, status: "error", error: "interrupted" },
+        { id: done?.id, status: "ok" },
+      ],
+    })
+    expect(new Set(restored.snapshot.entries.map(({ id }) => id)).size).toBe(3)
+  })
+
+  it("keeps only allowed flags and the protocol timeout, never raw input", () => {
+    const journal = new Diagnostics()
+    journal.setRecording(true)
+    const payload = {
+      query: "private-query",
+      scope: "",
+      passive: false,
+      pageOnly: true,
+      statusOnly: "private-value",
+      timeoutMs: 900,
+      headers: { Authorization: "private-header" },
+      body: { "private-field": "private-body" },
+      url: "https://private-id:private-secret@local.test:8443/login?private-query#private-anchor",
+    }
+    journal.request("search", "popup", payload)
+    journal.request("options.appleProtocol", "options", payload)
+    const flags = {
+      query: "[REDACTED]",
+      scope: "",
+      url: "[REDACTED]",
+      hasQuery: true,
+      hasScope: false,
+      passive: false,
+      pageOnly: true,
+    }
+    expect(journal.snapshot.entries.map(({ params }) => params)).toStrictEqual([
+      {
+        ...flags,
+        url: "https://local.test:8443/login",
+        timeoutMs: 900,
+        hasBody: true,
+        fieldCount: 1,
+      },
+      flags,
+    ])
+    expect(JSON.stringify(journal.snapshot)).not.toContain("private-")
+  })
+})
+
+it("retains local web addresses only while recording and strips all of them from shared reports and lines", () => {
+  const journal = new Diagnostics()
+  const url =
+    "https://private-user:private-password@signin.example.test:8443/account/visible-path?private-query#private-fragment"
+  journal.request("content.ready", "contentScript", {}, url, 0)
+  expect(journal.snapshot.entries).toEqual([])
+  journal.setRecording(true)
+  journal
+    .request("content.ready", "contentScript", {}, url, 0)
+    ?.finish({ status: "ok" })
+  journal
+    .request(
+      "popup.state",
+      "popup",
+      {},
+      "chrome-extension://private-id/popup.html",
+    )
+    ?.finish({
+      status: "ok",
+      ...summarizeReply("popup.state", { page: { url }, vaults: [] }),
+    })
+  journal
+    .request("options.appleProtocol", "options", {
+      url: "outer.example.test",
+      body: { URL: url, NURL: "other.example.test:443/visible-path" },
+    })
+    ?.finish({ status: "ok" })
+  journal
+    .request("popup.loginHint", "popup", { origin: url })
+    ?.finish({ status: "ok" })
+  const { entries } = journal.snapshot
+  expect(entries).toMatchObject([
+    { params: { origin: "https://signin.example.test:8443" } },
+    {
+      params: {
+        url: "outer.example.test",
+        URL: "https://signin.example.test:8443/account/visible-path",
+        NURL: "other.example.test:443/visible-path",
+      },
+    },
+    {
+      host: "signin.example.test",
+      result: { url: "https://signin.example.test:8443/account/visible-path" },
+    },
+    {
+      host: "signin.example.test",
+      params: {
+        url: "https://signin.example.test:8443/account/visible-path",
+        isTopFrame: true,
+      },
+    },
+  ])
+  expect(JSON.stringify(entries)).not.toContain("private-")
+  for (const report of [
+    activityReport(entries, "1.2.3"),
+    activityText(entries, "1.2.3", "en"),
+  ]) {
+    expect(report).not.toMatch(
+      /private-|visible-path|example\.test|8443|https:\/\//,
+    )
+    expect(report).toContain("site-1")
+    expect(report).toContain("[REDACTED]")
+  }
+})
+
+it("accepts host labels only for known site results and ignores path or credentials in host-only fields", () => {
+  expect(summarizeReply("generator.host", "accounts.example.test").host).toBe(
+    "accounts.example.test",
+  )
+  expect(
+    summarizeReply("popup.pageLink", {
+      pageHost: "page.example.test",
+      loginHost: "other.example.test",
+    }).host,
+  ).toBe("page.example.test")
+  expect(
+    summarizeReply("other", { host: "unrelated.example.test" }).host,
+  ).toBeUndefined()
+  for (const host of [
+    "private-user@site.test",
+    "site.test/private-path",
+    "site.test?private-query",
+    "https://site.test#private-fragment",
+  ]) {
+    expect(
+      summarizeReply("popup.state", { page: { host }, vaults: [] }).host,
+    ).toBeUndefined()
+    expect(
+      summarizeReply("menu.state", { host, vaults: [] }).host,
+    ).toBeUndefined()
+  }
+})

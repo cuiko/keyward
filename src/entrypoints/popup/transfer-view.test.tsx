@@ -199,23 +199,31 @@ describe("transfer views", () => {
     }
     const onBack = vi.fn()
     const onMoved = vi.fn()
-    render(
-      <Toaster>
-        <TransferView
-          vault={PERSONAL}
-          login={{ id: "login", title: "Example portal", username: "alice" }}
-          onBack={onBack}
-          onMoved={onMoved}
-        />
-      </Toaster>,
-    )
+    // Resolve the initial target and its default choices before clicking the label.
+    await act(async () => {
+      render(
+        <Toaster>
+          <TransferView
+            vault={PERSONAL}
+            login={{ id: "login", title: "Example portal", username: "alice" }}
+            onBack={onBack}
+            onMoved={onMoved}
+          />
+        </Toaster>,
+      )
+    })
 
     const codeSetup = await screen.findByText(
       t("popup.transfer.importTotpLabel"),
     )
+    const choice = screen.getByRole("switch", {
+      name: t("popup.transfer.importTotpLabel"),
+    })
+    expect(choice.getAttribute("aria-checked")).toBe("true")
     const moveName = t("popup.transfer.moveLabel")
     expect(screen.queryByRole("switch", { name: moveName })).toBeNull()
     fireEvent.click(codeSetup)
+    expect(choice.getAttribute("aria-checked")).toBe("false")
     fireEvent.click(await screen.findByText(moveName))
     expect(
       screen.getByRole("button", { name: "Move to Passwords" }),

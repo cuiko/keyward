@@ -4,10 +4,7 @@ import { callBackground } from "@/background/api"
 import { BusyButton } from "@/components/keyward/busy-button"
 import { FormField } from "@/components/keyward/form-field"
 import { notify, notifyError } from "@/components/keyward/notify"
-import {
-  confirmsWithSystem,
-  setsUpCodeInApp,
-} from "@/components/keyward/vault-traits"
+import { setsUpCodeInApp } from "@/components/keyward/vault-traits"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
@@ -65,12 +62,15 @@ export function CredentialsEditView({
       id: result?.loginId ?? login.id,
       username: renamed ? typedUsername : login.username,
     }
-    notify(
-      renamed
-        ? t("popup.detail.loginUpdated")
-        : t("popup.detail.passwordUpdated"),
-      "success",
-    )
+    const confirmed = result?.confirmed ?? (vault.kind !== "apple" || renamed)
+    if (confirmed) {
+      notify(
+        renamed
+          ? t("popup.detail.loginUpdated")
+          : t("popup.detail.passwordUpdated"),
+        "success",
+      )
+    } else notify(t("error.apple.saveUnconfirmed"))
     return updated
   }
 
@@ -146,11 +146,6 @@ export function CredentialsEditView({
               onChange={setCodeKey}
             />
           </FormField>
-        )}
-        {confirmsWithSystem(vault) && (
-          <p className="text-xs text-muted-foreground">
-            {t("popup.detail.updatePasswordAppleHint")}
-          </p>
         )}
         {onOpenPasswords && !hasChange && (
           <Button

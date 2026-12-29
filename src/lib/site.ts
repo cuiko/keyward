@@ -8,12 +8,7 @@ export function isWebUrl(url: string | undefined | null): url is string {
 }
 
 export function parseUrl(url: string | undefined | null): URL | null {
-  if (!url) return null
-  try {
-    return new URL(url)
-  } catch {
-    return null
-  }
+  return url ? URL.parse(url) : null
 }
 
 /** The registrable domain, such as `github.com` for `gist.github.com`; IP addresses and hosts without one map to themselves. */

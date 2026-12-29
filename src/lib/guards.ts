@@ -15,6 +15,10 @@ export function recordAt(
   return isRecord(field) ? field : null
 }
 
+export function isBoolean(value: unknown) {
+  return typeof value === "boolean"
+}
+
 export function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string")
 }

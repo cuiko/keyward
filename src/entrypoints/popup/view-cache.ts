@@ -1,3 +1,4 @@
+import { callBackground } from "@/background/api"
 import {
   VIEW_CACHE_KEY,
   VIEW_CACHE_TTL_MS,
@@ -42,6 +43,7 @@ export interface PopupViewCache {
   savedAt: number
   view: View
   query: string
+  searchId?: string
   place: SerializedListPlace
   addDraft?: AddLoginDraft | null
   editDrafts?: Record<string, EditableLogin>
@@ -133,9 +135,23 @@ export async function saveNavigationState(
   if (!VIEW_RULES[view.name].restorable) return
   const savedView = compactView(view)
   const savedPlace = serializeListPlace(place)
+  // Chrome can destroy the popup before the cache lock is granted, even on pagehide.
+  // Give the worker only the ID to clear. Keep the normal save for older workers and scroll state.
+  const previous = place.searchId
+  const searchId = query ? (previous ?? crypto.randomUUID()) : undefined
+  if (searchId) place.searchId = searchId
+  else if (previous) {
+    delete place.searchId
+    if (view.name === "main")
+      void callBackground("popup.clearSearch", { searchId: previous }).catch(
+        () => {},
+      )
+  }
   await changeCache((cache) => {
     cache.view = savedView
     cache.query = query
+    if (searchId) cache.searchId = searchId
+    else delete cache.searchId
     cache.place = savedPlace
   }, savedView)
 }

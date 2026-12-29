@@ -9,7 +9,7 @@ import type {
   TrashedItem,
   VaultGroups,
 } from "@/lib/providers/types"
-import { MatchType } from "@/lib/settings"
+import { isMatchType, type MatchType } from "@/lib/setting-values"
 import { hostOfSavedUri } from "@/lib/site"
 import {
   RECORD_FIELDS,
@@ -75,10 +75,6 @@ interface ItemDetails {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value !== ""
-}
-
-function isMatchType(value: unknown): value is MatchType {
-  return Object.values(MatchType).includes(value as MatchType)
 }
 
 function timeOf(value: unknown): number | undefined {

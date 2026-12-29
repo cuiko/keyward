@@ -6,7 +6,7 @@ import type {
   SessionRequest,
 } from "@/background/api/debug"
 import { notify, notifyError } from "@/components/keyward/notify"
-import { RequestError, sendRequest } from "@/lib/messaging"
+import { createRequestClient, RequestError } from "@/lib/messaging"
 import { onVaultLock } from "@/lib/popup-session"
 import type { AppleState } from "@/lib/providers/apple/helper-session"
 import { APPLE_VAULT_ID } from "@/lib/providers/apple/vault-id"
@@ -27,19 +27,7 @@ export type Entry = {
   durationMs?: number
 } & Outcome
 
-function session(request: SessionRequest) {
-  return sendRequest<DebugApi, "options.appleSession">(
-    "options.appleSession",
-    request,
-  )
-}
-
-function cancelRequest(requestId: string) {
-  return sendRequest<DebugApi, "options.cancelAppleProtocol">(
-    "options.cancelAppleProtocol",
-    { requestId },
-  )
-}
+const callDebug = createRequestClient<DebugApi>()
 
 function failure(error: unknown): Outcome {
   if (error instanceof RequestError && error.code === "cancelled")
@@ -67,7 +55,7 @@ export function useProtocol() {
   const inspect = useCallback(async () => {
     const version = ++revision.current
     try {
-      const next = await session({ kind: "state" })
+      const next = await callDebug("options.appleSession", { kind: "state" })
       if (revision.current === version) setState(next)
     } catch (error) {
       if (revision.current === version)
@@ -107,7 +95,9 @@ export function useProtocol() {
       document.removeEventListener("visibilitychange", refresh)
       const entry = active.current
       if (entry && canCancel(entry.request.kind))
-        void cancelRequest(entry.id).catch(() => {})
+        void callDebug("options.cancelAppleProtocol", {
+          requestId: entry.id,
+        }).catch(() => {})
       active.current = null
     }
   }, [inspect])
@@ -142,16 +132,16 @@ export function useProtocol() {
     let result: Outcome
     try {
       if ("cmd" in request) {
-        const response = await sendRequest<DebugApi, "options.appleProtocol">(
-          "options.appleProtocol",
-          { ...request, requestId: id },
-        )
+        const response = await callDebug("options.appleProtocol", {
+          ...request,
+          requestId: id,
+        })
         result =
           request.kind === "rawPost"
             ? { status: "sent" }
             : { status: "success", response }
       } else {
-        const response = await session(request)
+        const response = await callDebug("options.appleSession", request)
         setState(response)
         result = { status: "success", response }
       }
@@ -178,7 +168,12 @@ export function useProtocol() {
     if (!entry || !canCancel(entry.request.kind) || cancelling) return
     setCancelling(true)
     try {
-      if (!(await cancelRequest(entry.id)) && active.current === entry) {
+      if (
+        !(await callDebug("options.cancelAppleProtocol", {
+          requestId: entry.id,
+        })) &&
+        active.current === entry
+      ) {
         setCancelling(false)
         notify(labels().cancelFailed)
       }

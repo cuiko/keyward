@@ -1,3 +1,4 @@
+import { dequal } from "dequal/lite"
 import type { ContentScriptContext } from "wxt/utils/content-script-context"
 import { type ContentConfig, callBackground } from "@/background/api"
 
@@ -10,17 +11,6 @@ const UNCONFIGURED: ContentConfig = {
   bitwardenPasskeys: false,
   theme: "system",
   language: "en",
-}
-
-/** Whether two configurations hold the same value for every setting either has. */
-export function isSameConfig(
-  config: ContentConfig,
-  other: ContentConfig,
-): boolean {
-  const keys = new Set([...Object.keys(config), ...Object.keys(other)])
-  return [...keys].every(
-    (key) => Reflect.get(config, key) === Reflect.get(other, key),
-  )
 }
 
 /**
@@ -50,10 +40,7 @@ export class ContentConfiguration {
     if (!config || request !== this.requests || this.ctx.isInvalid) return
     const previous = this.config
     // Messages clone arrays. Reuse unchanged field rules so a vault sync doesn't rescan the DOM.
-    if (
-      config.fieldRoles &&
-      JSON.stringify(config.fieldRoles) === JSON.stringify(previous.fieldRoles)
-    )
+    if (config.fieldRoles && dequal(config.fieldRoles, previous.fieldRoles))
       config.fieldRoles = previous.fieldRoles
     this.config = config
     this.apply(config, previous)

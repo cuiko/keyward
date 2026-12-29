@@ -93,6 +93,7 @@ export class MockPasswordsHelper {
   logins: SavedLogin[] = []
   /** The commands of the queries it got, oldest first. */
   readonly queries: number[] = []
+  readonly queryUrls: unknown[] = []
   readonly launches: HelperMessage[] = []
   pairingMessages = 0
   /** Settles once the user confirms the reads of passwords and codes, as with Touch ID. */
@@ -260,6 +261,8 @@ class Connection {
           shouldUseBase64: true,
           secretSessionVersion: 1,
           canFillOneTimeCodes: true,
+          supportsAutomaticStrongPasswords: 1,
+          operatingSystem: { name: "macos", majorVersion: 26, minorVersion: 0 },
         },
       }
     if (message.cmd === Cmd.Handshake) {
@@ -273,6 +276,7 @@ class Connection {
     if (typeof message.payload !== "string" || !this.side) return null
     const { TID, SDATA } = JSON.parse(JSON.parse(message.payload).SMSG)
     const query = await this.side.open(SDATA)
+    this.helper.queryUrls.push(message.url)
     const reply = await this.helper.answerQuery(message.cmd, query)
     const isSave = message.cmd === Cmd.SetPasswordForLoginNameAndUrl
     return {

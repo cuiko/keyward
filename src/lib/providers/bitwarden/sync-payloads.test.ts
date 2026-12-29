@@ -1,3 +1,5 @@
+import { IDBFactory } from "fake-indexeddb"
+import { promisifyRequest } from "idb-keyval"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing/fake-browser"
 import type { BitwardenProvider } from "./bitwarden-provider"
@@ -63,6 +65,9 @@ async function restartWorker(): Promise<{
   provider: BitwardenProvider
   newProvider: () => BitwardenProvider
 }> {
+  // unstubAllGlobals also removes WXT's browser globals. A restarted worker needs both.
+  vi.stubGlobal("browser", fakeBrowser)
+  vi.stubGlobal("chrome", fakeBrowser)
   vi.resetModules()
   const restarted = await import("./bitwarden-provider")
   const newProvider = () =>
@@ -94,6 +99,29 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+it("reads, replaces and removes the existing v1 record without migrating the database", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory())
+  const open = indexedDB.open("keyward", 1)
+  open.onupgradeneeded = () => open.result.createObjectStore("bitwardenSyncs")
+  const db = await promisifyRequest(open)
+  const store = () =>
+    db.transaction("bitwardenSyncs", "readwrite").objectStore("bitwardenSyncs")
+  const previous = { version: "v1", data: { Ciphers: [] } }
+  await promisifyRequest(store().put(previous, "sample"))
+  vi.resetModules()
+  const { loadPayload, savePayload, removePayload } = await import(
+    "./sync-payloads"
+  )
+  expect(await loadPayload("sample")).toEqual(previous)
+  const latest = { ...previous, version: "v2" }
+  await savePayload("sample", latest)
+  expect(await promisifyRequest(store().get("sample"))).toEqual(latest)
+  await removePayload("sample")
+  expect(await promisifyRequest(store().get("sample"))).toBeUndefined()
+  expect(await indexedDB.databases()).toEqual([{ name: "keyward", version: 1 }])
+  db.close()
 })
 
 describe("synced data while IndexedDB cannot be opened", () => {

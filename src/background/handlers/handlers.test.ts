@@ -680,7 +680,7 @@ describe("request checks", () => {
         popup,
         providers,
       )
-    expect(await update("new")).toEqual({ loginId: "item-1" })
+    expect(await update("new")).toEqual({ loginId: "item-1", confirmed: true })
     await update("  ")
     await update()
     expect(

@@ -12,7 +12,12 @@ import { disabledFieldFixes, rolesFor } from "@/lib/saved-fields"
 import { getSettings, type Settings, siteSettingsFor } from "@/lib/settings"
 import { siteDomainOf } from "@/lib/site"
 import { hasFieldFix, matchingFixes } from "@/lib/site-fixes"
-import type { ContentConfig, ContentMessage } from "./api"
+import type {
+  ContentConfig,
+  ContentMessage,
+  ContentMethod,
+  ContentReply,
+} from "./api"
 import { rememberFill } from "./filled-logins"
 import { forwardedEmail } from "./forwarding"
 import { addHistory } from "./history"
@@ -167,14 +172,14 @@ async function fillableDocument(
  * Sends a secret to the document that was checked, and to no later one: reading the secret can
  * wait for Touch ID, during which the frame may have navigated to another page.
  */
-async function sendToChecked<T>(
+async function sendToChecked<K extends ContentMethod>(
   tabId: number,
   frameId: number,
   target: FrameDocument,
-  message: ContentMessage,
-): Promise<T> {
+  message: ContentMessage<K>,
+): Promise<ContentReply<K>> {
   try {
-    return await sendToDocument<T>(tabId, target.documentId, message)
+    return await sendToDocument(tabId, target.documentId, message)
   } catch (error) {
     const current = await frameDocument(tabId, frameId)
     if (current?.documentId !== target.documentId)
@@ -192,11 +197,9 @@ async function hasNoPasswordField(
   tabId: number,
   target: FrameDocument,
 ): Promise<boolean> {
-  const fillsPassword = await sendToDocument<boolean | null>(
-    tabId,
-    target.documentId,
-    { type: "fillsPassword" },
-  ).catch(() => null)
+  const fillsPassword = await sendToDocument(tabId, target.documentId, {
+    type: "fillsPassword",
+  }).catch(() => null)
   return fillsPassword === false
 }
 
@@ -329,9 +332,10 @@ export async function fillOneField(
   const { target } = await fillableDocument(providers, tabId, frameId, vaultId)
   const { page } = target
   const origin = page.origin
-  const field = await sendToChecked<
-    { kind: "username" | "password" | "code"; token: string } | false
-  >(tabId, frameId, target, { type: "inspectField", origin })
+  const field = await sendToChecked(tabId, frameId, target, {
+    type: "inspectField",
+    origin,
+  })
   if (!field) return
   const { kind, token } = field
   const provider = providers.providerOf(vaultId)
@@ -360,7 +364,7 @@ export async function fillOneField(
     value = credential.password
   } else return
   if (!value || (await isPaused(tabId, page.hostname, frameId))) return
-  const filled = await sendToChecked<boolean>(tabId, frameId, target, {
+  const filled = await sendToChecked(tabId, frameId, target, {
     type: "fillField",
     origin,
     token,
@@ -414,7 +418,7 @@ export async function fillRegistrationField(
   if (!field || pageKeyOf(target.page) !== session.suggestionPage)
     throw changed()
   const send = (candidate?: string) =>
-    sendToChecked<boolean>(tabId, frameId, target, {
+    sendToChecked(tabId, frameId, target, {
       type: "fillRegistrationField",
       origin: target.page.origin,
       token,
@@ -461,7 +465,7 @@ export async function fillNewPassword(
   if (expectedPage && pageKeyOf(target.page) !== expectedPage)
     throw new VaultError("Page changed", "pageChanged")
   await addHistory(password, target.page.hostname)
-  const filled = await sendToChecked<boolean | null>(tabId, frameId, target, {
+  const filled = await sendToChecked(tabId, frameId, target, {
     type: "fillNew",
     ...(token ? { token } : {}),
     origin: target.page.origin,
@@ -490,7 +494,7 @@ export async function passwordForFrame(
   frameId: number,
 ): Promise<string> {
   const page = await frameUrl(tabId, frameId)
-  const rules = await sendToFrame<unknown>(tabId, frameId, {
+  const rules = await sendToFrame(tabId, frameId, {
     type: "newPasswordRules",
   }).catch(() => null)
   const { options, limits } = await passwordProfileFor(

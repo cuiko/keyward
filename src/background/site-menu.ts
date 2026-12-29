@@ -117,7 +117,7 @@ export async function siteToolClick(
   const target = await frameDocument(tabId, frameId)
   if (!target) return
   const origin = target.page.origin
-  const key = await sendToDocument<unknown>(tabId, target.documentId, {
+  const key = await sendToDocument(tabId, target.documentId, {
     type: "setFieldRole",
     origin,
     role,

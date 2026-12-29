@@ -54,6 +54,44 @@ describe("popup view cache", () => {
     ])
   })
 
+  it("hands a clear to the worker before waiting on storage and never reuses the search ID", async () => {
+    const send = vi
+      .spyOn(fakeBrowser.runtime, "sendMessage")
+      .mockImplementation(async () => ({
+        ok: false,
+        code: "unsupported",
+        error: "Older worker",
+      }))
+    try {
+      const place = newListPlace()
+      const main = { name: "main" } as const
+      await saveNavigationState(main, "fixture", place)
+      const searchId = (await loadViewCache())?.searchId
+      expect(searchId).toEqual(expect.any(String))
+      await saveNavigationState(main, "fixture search", place)
+      expect((await loadViewCache())?.searchId).toBe(searchId)
+      expect(send).not.toHaveBeenCalled()
+
+      const saving = saveNavigationState(main, "", place)
+      expect(send).toHaveBeenCalledExactlyOnceWith({
+        keyward: 1,
+        type: "popup.clearSearch",
+        payload: { searchId },
+      })
+      await saving
+      expect((await loadViewCache())?.query).toBe("")
+      await saveNavigationState(main, "", place)
+      expect(send).toHaveBeenCalledOnce()
+      await saveNavigationState(main, "fixture search", place)
+      const newer = (await loadViewCache())?.searchId
+      expect(newer).not.toBe(searchId)
+      await saveNavigationState(main, "fixture search", newListPlace())
+      expect((await loadViewCache())?.searchId).not.toBe(newer)
+    } finally {
+      send.mockRestore()
+    }
+  })
+
   it("caches the selected item and account metadata without the rest of the library", async () => {
     const login = { id: "1", username: "alice", title: "Example" }
     const account = {

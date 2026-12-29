@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing/fake-browser"
-import { senderKind, sendRequest, serveRequests } from "./messaging"
+import { createRequestClient, RequestRouter, senderKind } from "./messaging"
 
 type Api = { "test.echo": { payload: { text: string }; result: string } }
 
@@ -34,26 +34,36 @@ async function deliver(
   return replies
 }
 
-describe("serveRequests", () => {
+describe("RequestRouter", () => {
   beforeEach(() => {
     fakeBrowser.reset()
-    serveRequests<Api>(
+    new RequestRouter<Api>(
       {
         "test.echo": { allow: ["popup"], handle: ({ text }) => String(text) },
       },
       () => "internal",
+    ).listen()
+  })
+
+  it("only dispatches a request to its allowed extension views", async () => {
+    const reply = await deliver(
+      { keyward: 1, type: "test.echo", payload: { text: "hello" } },
+      { ...popupSender(), url: browser.runtime.getURL("/options.html") },
     )
+    expect(reply).toEqual([
+      { ok: false, error: "Not allowed", code: "forbidden" },
+    ])
   })
 
   it("accepts a window ID only from the packaged panel and never falls back to a different window", async () => {
     fakeBrowser.reset()
     const handle = vi.fn(() => "ok")
-    serveRequests<Api>(
+    new RequestRouter<Api>(
       {
         "test.echo": { allow: ["popup"], handle },
       },
       () => "internal",
-    )
+    ).listen()
     const panel = {
       ...popupSender(),
       url: browser.runtime.getURL("/sidepanel.html"),
@@ -75,6 +85,36 @@ describe("serveRequests", () => {
       ])
     }
     expect(handle).toHaveBeenCalledTimes(2)
+  })
+
+  it("reports synchronous and asynchronous failures once and stops on cleanup", async () => {
+    fakeBrowser.reset()
+    const stop = new RequestRouter<Api>(
+      {
+        "test.echo": {
+          allow: ["popup"],
+          handle({ text }) {
+            if (text === "sync") throw new Error("sync")
+            return Promise.reject(new Error("async"))
+          },
+        },
+      },
+      () => "invalidInput",
+    ).listen()
+    for (const text of ["sync", "async"]) {
+      const replies = await deliver({
+        keyward: 1,
+        type: "test.echo",
+        payload: { text },
+      })
+      expect(replies).toEqual([
+        { ok: false, error: text, code: "invalidInput" },
+      ])
+    }
+    stop()
+    expect(
+      await deliver({ keyward: 1, type: "test.echo", payload: {} }),
+    ).toEqual([])
   })
 
   it("answers a request it knows", async () => {
@@ -119,8 +159,50 @@ describe("serveRequests", () => {
   })
 })
 
-describe("sendRequest", () => {
+describe("request client", () => {
+  const request = createRequestClient<Api>()
   beforeEach(() => fakeBrowser.reset())
+
+  it("keeps overlapping replies with their callers even when they arrive out of order", async () => {
+    const earlier = Promise.withResolvers<unknown>()
+    const send = vi
+      .spyOn(fakeBrowser.runtime, "sendMessage")
+      .mockImplementationOnce(() => earlier.promise)
+      .mockImplementationOnce(async () => ({ ok: true, value: "second" }))
+    const first = request("test.echo", { text: "first" })
+    await expect(request("test.echo", { text: "second" })).resolves.toBe(
+      "second",
+    )
+    earlier.resolve({ ok: true, value: "first" })
+    await expect(first).resolves.toBe("first")
+    expect(send).toHaveBeenCalledWith({
+      keyward: 1,
+      type: "test.echo",
+      payload: { text: "first" },
+    })
+  })
+
+  it.each([
+    [undefined, "noResponse"],
+    [null, "noResponse"],
+    [
+      { ok: false, error: "Newer background", code: "later.code" },
+      "later.code",
+    ],
+    [{ ok: true }, "internal"],
+    [{ ok: false, code: 1 }, "internal"],
+    [{ value: "other channel" }, "internal"],
+  ] as const)(
+    "handles a missing, invalid or failed reply %j",
+    async (reply, code) => {
+      vi.spyOn(fakeBrowser.runtime, "sendMessage").mockImplementationOnce(
+        async () => reply,
+      )
+      await expect(
+        request("test.echo", { text: "test" }),
+      ).rejects.toMatchObject({ code })
+    },
+  )
 
   it("reports a request the background stopped answering as interrupted", async () => {
     vi.spyOn(fakeBrowser.runtime, "sendMessage").mockRejectedValueOnce(
@@ -128,9 +210,9 @@ describe("sendRequest", () => {
         "A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received",
       ),
     )
-    await expect(
-      sendRequest<Api, "test.echo">("test.echo", { text: "hello" }),
-    ).rejects.toMatchObject({ code: "interrupted" })
+    await expect(request("test.echo", { text: "hello" })).rejects.toMatchObject(
+      { code: "interrupted" },
+    )
   })
 })
 
@@ -146,4 +228,54 @@ describe("senderKind", () => {
     expect(senderKind(pageSender("/welcome.html"))).toBe("welcomePage")
     expect(senderKind(pageSender("/options.html"))).toBe("options")
   })
+})
+
+it("binds a named port only to its allowed view and releases both listeners", () => {
+  fakeBrowser.reset()
+  const onConnect = fakeBrowser.runtime.onConnect
+  const add = vi.spyOn(onConnect, "addListener").mockImplementation(() => {})
+  const remove = vi
+    .spyOn(onConnect, "removeListener")
+    .mockImplementation(() => {})
+  try {
+    const close = vi.fn()
+    const connect = vi.fn(() => close)
+    const stop = new RequestRouter({}, () => "internal").listen({
+      test: { allow: "popup", connect },
+    })
+    const receive = add.mock.calls[0]?.[0]
+    if (!receive) throw new Error("No port listener")
+    const event = () => ({
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      hasListener: vi.fn(),
+      hasListeners: vi.fn(),
+      addRules: vi.fn(),
+      getRules: vi.fn(),
+      removeRules: vi.fn(),
+    })
+    const port = {
+      name: "test",
+      sender: popupSender(),
+      disconnect: vi.fn(),
+      postMessage: vi.fn(),
+      onMessage: event(),
+      onDisconnect: event(),
+    }
+    receive({ ...port, name: "other" })
+    expect(port.disconnect).not.toHaveBeenCalled()
+    receive({
+      ...port,
+      sender: { ...port.sender, url: browser.runtime.getURL("/options.html") },
+    })
+    expect(port.disconnect).toHaveBeenCalledOnce()
+    expect(connect).not.toHaveBeenCalled()
+    receive(port)
+    expect(connect).toHaveBeenCalledExactlyOnceWith(port)
+    expect(port.onDisconnect.addListener).toHaveBeenCalledExactlyOnceWith(close)
+    stop()
+    expect(remove).toHaveBeenCalledExactlyOnceWith(receive)
+  } finally {
+    vi.restoreAllMocks()
+  }
 })

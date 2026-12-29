@@ -1,3 +1,4 @@
+import { dequal } from "dequal/lite"
 import { oneTimeCode } from "@/lib/totp"
 import { RECORD_FIELDS, recordKindOf } from "@/lib/vault-record"
 import {
@@ -162,11 +163,6 @@ function checkedCollections(
   return chosen
 }
 
-/** Whether two lists of custom fields or websites hold the same values in the same order. */
-function sameValues(first: unknown, second: unknown): boolean {
-  return JSON.stringify(first) === JSON.stringify(second)
-}
-
 /** Send only the note fields that changed, including an explicit move out of a folder. */
 export function noteChanges(
   current: EditableNote,
@@ -186,7 +182,7 @@ export function noteChanges(
     changed.record = next.record
   if (next.name !== current.name) changed.name = next.name
   if (next.text !== current.text) changed.notes = next.text
-  if (!sameValues(next.customFields, current.customFields))
+  if (!dequal(next.customFields, current.customFields))
     changed.customFields = next.customFields
   if (next.folderId !== undefined && next.folderId !== current.folderId) {
     changed.folderId = requireFolder(groups, next.folderId)
@@ -222,10 +218,10 @@ export function loginChanges(
   const uris = change.uris
     ?.map((website) => ({ ...website, uri: website.uri.trim() }))
     .filter((website) => website.uri !== "")
-  if (uris !== undefined && !sameValues(uris, current.uris)) changed.uris = uris
+  if (uris !== undefined && !dequal(uris, current.uris)) changed.uris = uris
   if (
     change.customFields !== undefined &&
-    !sameValues(change.customFields, current.customFields)
+    !dequal(change.customFields, current.customFields)
   )
     changed.customFields = change.customFields
   if (change.folderId !== undefined && change.folderId !== current.folderId)

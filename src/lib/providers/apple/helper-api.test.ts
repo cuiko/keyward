@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { HelperApi, type HelperApiSession } from "./helper-api"
+import { HelperCapabilities } from "./helper-capabilities"
 import type { AppleState } from "./helper-session"
 
 /** The API over a session whose helper answers each query with `reply`. */
@@ -11,7 +12,7 @@ function apiAnswering(reply: Record<string, unknown>) {
     ensureConnected: vi.fn(async () => {}),
     onChange: vi.fn((_listener: (state: AppleState) => void) => {}),
     onCodesChanged: vi.fn((_listener: () => void) => {}),
-    capabilities: {},
+    capabilities: new HelperCapabilities(),
     paired: true,
   } satisfies HelperApiSession
   return { api: new HelperApi(session), session }
@@ -25,8 +26,65 @@ it("launches Passwords with or without a top-level search URL", async () => {
     [{ cmd: 13 }],
     [{ cmd: 13, searchQueryURL: "https://example.test" }],
   ])
+  expect(session.ensureConnected).toHaveBeenCalledTimes(2)
   expect(session.ask).not.toHaveBeenCalled()
   expect(session.query).not.toHaveBeenCalled()
+})
+
+describe("HelperApi Passwords app actions", () => {
+  const host = "example.test"
+  const uri = "otpauth://totp/test"
+
+  it("opens the new password form and code setup with supported fields", async () => {
+    const { api, session } = apiAnswering({})
+    session.capabilities = new HelperCapabilities({
+      canOpenPasswordsAppToNewPasswordSheet: true,
+      scanForOTPURI: true,
+    })
+    await api.openNewPasswordForm(host)
+    await api.openCodeSetup(host, uri)
+    expect(session.ensureConnected).toHaveBeenCalledOnce()
+    expect(session.post.mock.calls).toStrictEqual([
+      [{ cmd: 13, newPasswordWithSuggestedURL: "https://example.test" }],
+      [{ cmd: 13, setUpTOTPPageURL: host, setUpTOTPURI: uri }],
+    ])
+  })
+
+  it("checks the host before searching and after checking new form support", async () => {
+    const { api, session } = apiAnswering({})
+    await expect(api.openAppSearching("")).rejects.toMatchObject({
+      code: "invalidSite",
+    })
+    expect(session.ensureConnected).not.toHaveBeenCalled()
+    await expect(api.openNewPasswordForm("")).rejects.toMatchObject({
+      code: "apple.unsupported",
+    })
+    session.capabilities = new HelperCapabilities({
+      canOpenPasswordsAppToNewPasswordSheet: true,
+    })
+    await expect(api.openNewPasswordForm("")).rejects.toMatchObject({
+      code: "invalidSite",
+    })
+    expect(session.ensureConnected).toHaveBeenCalledTimes(2)
+    expect(session.post).not.toHaveBeenCalled()
+  })
+
+  it("requires both pairing and code setup support", async () => {
+    const { api, session } = apiAnswering({})
+    await expect(api.openCodeSetup(host, uri)).rejects.toMatchObject({
+      code: "locked",
+    })
+    const unpaired = new HelperApi({
+      ...session,
+      paired: false,
+      capabilities: new HelperCapabilities({ scanForOTPURI: true }),
+    })
+    await expect(unpaired.openCodeSetup(host, uri)).rejects.toMatchObject({
+      code: "locked",
+    })
+    expect(session.ensureConnected).not.toHaveBeenCalled()
+    expect(session.post).not.toHaveBeenCalled()
+  })
 })
 
 describe("HelperApi.listLogins", () => {
@@ -65,7 +123,7 @@ describe("HelperApi listings asked for at the same time", () => {
   function apiAnsweringLater() {
     const { session } = apiAnswering({})
     const answers: ((reply: Record<string, unknown>) => void)[] = []
-    session.capabilities = { canFillOneTimeCodes: true }
+    session.capabilities = new HelperCapabilities({ canFillOneTimeCodes: true })
     session.query.mockImplementation(
       () => new Promise((resolve) => answers.push(resolve)),
     )
@@ -88,6 +146,33 @@ describe("HelperApi listings asked for at the same time", () => {
     await vi.waitFor(() => expect(answers).toHaveLength(2))
     answers[1]?.({ STATUS: 3 })
     await later
+  })
+
+  it("serializes listings for different frames and continues after a failure", async () => {
+    const { api, session } = apiAnswering({ STATUS: 3 })
+    session.capabilities = new HelperCapabilities({ canFillOneTimeCodes: true })
+    const pending = Promise.withResolvers<Record<string, unknown>>()
+    session.query.mockReturnValueOnce(pending.promise)
+    const first = api.listCodes(page, [])
+    const next = api.listCodes(page, ["https://parent.example.test/"])
+    await vi.waitFor(() => expect(session.query).toHaveBeenCalledOnce())
+    pending.reject(new Error("interrupted"))
+    await expect(first).rejects.toThrow("interrupted")
+    await expect(next).resolves.toEqual([])
+    expect(session.query).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps the replacement when an invalidated listing fails late", async () => {
+    const { api, session } = apiAnswering({ STATUS: 3 })
+    const pending = Promise.withResolvers<Record<string, unknown>>()
+    session.query.mockReturnValueOnce(pending.promise)
+    const old = api.listLogins(page.hostname)
+    session.onCodesChanged.mock.lastCall?.[0]()
+    await api.listLogins(page.hostname)
+    pending.reject(new Error("interrupted"))
+    await expect(old).rejects.toThrow("interrupted")
+    await api.listLogins(page.hostname, { recent: true })
+    expect(session.query).toHaveBeenCalledTimes(2)
   })
 
   it("asks for each page and each host of their own", async () => {
@@ -124,11 +209,56 @@ describe("HelperApi listings of a moment ago", () => {
   const HOST = "example.com"
   const page = new URL("https://example.com/verify")
 
+  it("isolates parsed login metadata from the reply and other callers", async () => {
+    const entry = { USR: "me", sites: [HOST], PWD: "synthetic" }
+    const { api, session } = apiAnswering({ STATUS: 0, Entries: [entry] })
+    const [first, second] = await Promise.all([
+      api.listLogins(HOST),
+      api.listLogins(HOST),
+    ])
+    first.logins[0]?.sites.push("changed.test")
+    entry.USR = "changed"
+    entry.sites.length = 0
+    expect(second.logins[0]?.sites).toEqual([HOST])
+    const recent = await api.listLogins(HOST, { recent: true })
+    expect(recent).toStrictEqual(second)
+    expect(recent.logins[0]).not.toHaveProperty("PWD")
+    expect(session.query).toHaveBeenCalledOnce()
+  })
+
+  it("keeps only independent copies of code metadata", async () => {
+    const entry = { username: "me", source: "totp", code: "000000" }
+    const { api, session } = apiAnswering({ STATUS: 0, Entries: [entry] })
+    session.capabilities = new HelperCapabilities({ canFillOneTimeCodes: true })
+    const first = await api.listCodes(page, [])
+    first.splice(0)
+    entry.username = "changed"
+    expect(await api.listCodes(page, [], { recent: true })).toStrictEqual([
+      { username: "me", domain: HOST },
+    ])
+    expect(session.query).toHaveBeenCalledOnce()
+  })
+
+  it("retries after a shared listing fails", async () => {
+    const { api, session } = apiAnswering({ STATUS: 3 })
+    session.query.mockRejectedValueOnce(new Error("no reply"))
+    const results = await Promise.allSettled([
+      api.listLogins(HOST),
+      api.listLogins(HOST),
+    ])
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"])
+    expect(await api.listLogins(HOST, { recent: true })).toEqual({
+      logins: [],
+      neverSaved: false,
+    })
+    expect(session.query).toHaveBeenCalledTimes(2)
+  })
+
   /** The API after it listed the host's logins and the page's codes once each. */
   async function apiThatListed() {
     vi.useFakeTimers()
     const { session } = apiAnswering({ STATUS: 3 })
-    session.capabilities = { canFillOneTimeCodes: true }
+    session.capabilities = new HelperCapabilities({ canFillOneTimeCodes: true })
     const api = new HelperApi(session)
     await api.listLogins(HOST)
     await api.listCodes(page, [])
@@ -216,13 +346,16 @@ describe("HelperApi.password", () => {
     })
   })
 
-  it("gives none for a login that has only a passkey", async () => {
-    const { api } = apiAnswering({
-      STATUS: 0,
-      Entries: [{ USR: "me", PWD: "", sites: ["example.com"] }],
-    })
-    expect(await api.readPassword("example.com", "me")).toBeNull()
-  })
+  it.each(["", null])(
+    "returns null when the helper reports PWD %j",
+    async (PWD) => {
+      const { api } = apiAnswering({
+        STATUS: 0,
+        Entries: [{ USR: "me", PWD, sites: ["example.com"] }],
+      })
+      expect(await api.readPassword("example.com", "me")).toBeNull()
+    },
+  )
 })
 
 describe("HelperApi saving", () => {
@@ -232,7 +365,7 @@ describe("HelperApi saving", () => {
   it("names no saved login when it saves for a host", async () => {
     const { api, session } = apiAnswering({ STATUS: 0 })
     await api.saveLogin("example.com", "me", "pw")
-    await api.saveLoginAskingForUsername("example.com", "pw")
+    await api.saveLogin("example.com", "", "pw")
     expect(sentFields(session)).toEqual([
       {
         ACT: 4,

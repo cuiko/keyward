@@ -204,8 +204,10 @@ class MenuSessions extends OverlaySessions<MenuSession> {
   dismiss(tabId: number, frameId: number, token: unknown) {
     return this.write(async () => {
       const current = await this.get(tabId)
-      if (current && current.frameId === frameId && current.token === token)
-        await this.remove(tabId)
+      if (!current || current.frameId !== frameId || current.token !== token)
+        return false
+      await this.remove(tabId)
+      return true
     })
   }
 }

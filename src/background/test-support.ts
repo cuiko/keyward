@@ -224,7 +224,7 @@ export function fakeProviders(vaults: FakeVault[]) {
     },
     update: async (...args) => {
       calls.update(...args)
-      return args[1]
+      return { loginId: args[1], confirmed: true }
     },
     findExisting: async (_vaultId, page, username, password) =>
       vault.findExisting

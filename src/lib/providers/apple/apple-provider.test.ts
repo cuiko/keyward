@@ -4,30 +4,29 @@ import { updateSettings } from "@/lib/settings"
 import { VaultError } from "../types"
 import { AppleProvider } from "./apple-provider"
 import type { SiteListing } from "./helper-api"
+import { HelperCapabilities, type RawCapabilities } from "./helper-capabilities"
 import { loginId } from "./listing"
-import { Cmd, type HelperCapabilities } from "./protocol"
+import { Cmd } from "./protocol"
 
 /** A provider whose helper lists what `listingOf` gives for each host; nothing reaches a real helper. */
 function providerListing(
   listingOf: (host: string) => SiteListing,
-  capabilities: HelperCapabilities = {},
+  capabilities: RawCapabilities = {},
 ) {
   const apple = new AppleProvider()
   const listLogins = vi
     .spyOn(apple.api, "listLogins")
     .mockImplementation(async (host) => listingOf(host))
   const saveLogin = vi.spyOn(apple.api, "saveLogin").mockResolvedValue()
-  const saveLoginAskingForUsername = vi
-    .spyOn(apple.api, "saveLoginAskingForUsername")
-    .mockResolvedValue()
   const changeLogin = vi.spyOn(apple.api, "changeLogin").mockResolvedValue()
   const codeEntries = vi.spyOn(apple.api, "listCodes").mockResolvedValue([])
-  vi.spyOn(apple.helper, "capabilities", "get").mockReturnValue(capabilities)
+  vi.spyOn(apple.helper, "capabilities", "get").mockReturnValue(
+    new HelperCapabilities(capabilities),
+  )
   return {
     apple,
     listLogins,
     saveLogin,
-    saveLoginAskingForUsername,
     changeLogin,
     codeEntries,
   }
@@ -64,6 +63,265 @@ describe("AppleProvider.canSave", () => {
 
 describe("AppleProvider.logins", () => {
   beforeEach(() => fakeBrowser.reset())
+
+  it("counts only accepted duplicates and reports a failed code lookup without exposing entries", async () => {
+    await updateSettings({
+      equivalentDomains: [["example.com", "example.org"]],
+    })
+    const { apple, codeEntries } = providerListing((host) =>
+      host === "example.com"
+        ? listing(["same", "example.org"])
+        : listing(
+            ["same", "example.org"],
+            ["other", "example.org"],
+            ["unrelated", "example.net"],
+          ),
+    )
+    codeEntries.mockRejectedValueOnce(new Error("synthetic"))
+    const trace = { id: 12, result: {} }
+    const page = new URL("https://example.com/login")
+    const logins = await apple.logins("apple", page, { trace })
+    expect(logins.map(({ username, hasCode }) => [username, hasCode])).toEqual([
+      ["same", false],
+      ["other", false],
+    ])
+    expect(trace.result).toStrictEqual(
+      __KEYWARD_DEBUG__
+        ? {
+            hosts: 2,
+            candidates: 4,
+            siteFiltered: 1,
+            duplicates: 1,
+            differentSiteDuplicates: 0,
+            portCollisions: 0,
+            skippedHosts: 0,
+            secondaryHostMatches: 0,
+            codeLookupFailed: true,
+          }
+        : {},
+    )
+    if (!__KEYWARD_DEBUG__)
+      expect(codeEntries).toHaveBeenCalledExactlyOnceWith(page, [])
+  })
+
+  it("associates only the first caller with shared login and code requests", async () => {
+    const apple = new AppleProvider()
+    vi.spyOn(apple.helper, "ensureConnected").mockResolvedValue()
+    vi.spyOn(apple.helper, "capabilities", "get").mockReturnValue(
+      new HelperCapabilities({ canFillOneTimeCodes: true }),
+    )
+    const pending = Promise.withResolvers<Record<string, unknown>>()
+    const query = vi
+      .spyOn(apple.helper, "query")
+      .mockReturnValue(pending.promise)
+    const first = { id: 11, result: {} }
+    const second = { id: 12, result: {} }
+    const page = new URL("https://example.test/login")
+    const requests = [first, second].map((trace) =>
+      apple.logins("apple", page, { trace }),
+    )
+    await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(2))
+    pending.resolve({ STATUS: 3, Entries: [null, { USR: "stale" }] })
+    await Promise.all(requests)
+    expect(
+      query.mock.calls.map(([request]) => request.cmd).sort((a, b) => a - b),
+    ).toEqual([Cmd.GetLoginNamesForUrl, Cmd.GetOneTimeCodes])
+    for (const [request, body, options] of query.mock.calls) {
+      expect(request).not.toHaveProperty("parentId")
+      expect(body).not.toHaveProperty("parentId")
+      expect(options).toStrictEqual(
+        __KEYWARD_DEBUG__
+          ? { timeoutMs: 15_000, parentId: first.id }
+          : { timeoutMs: 15_000 },
+      )
+    }
+    const counts = {
+      hosts: 1,
+      skippedHosts: 0,
+      candidates: 0,
+      siteFiltered: 0,
+      duplicates: 0,
+      listed: 0,
+      invalidEntries: 0,
+      neverSavedEntries: 0,
+      emptyUsernames: 0,
+    }
+    expect(first.result).toStrictEqual(__KEYWARD_DEBUG__ ? counts : {})
+    expect(second.result).toStrictEqual(
+      __KEYWARD_DEBUG__ ? { ...counts, sharedRequests: 2 } : {},
+    )
+  })
+
+  it("combines array and legacy listing counts without reading secret fields", async () => {
+    await updateSettings({
+      equivalentDomains: [["example.com", "example.org"]],
+    })
+    const apple = new AppleProvider()
+    const secret = vi.fn(() => {
+      throw new Error("Unexpected field access")
+    })
+    const account = Object.defineProperties(
+      { USR: "", sites: ["example.com"] },
+      {
+        PWD: { get: secret },
+        code: { get: secret },
+        token: { get: secret },
+      },
+    )
+    vi.spyOn(apple.helper, "query").mockImplementation(async ({ url }) =>
+      url === "example.com"
+        ? {
+            STATUS: 0,
+            Entries: [
+              null,
+              { USR: 0 },
+              { USR: "Passwords not saved" },
+              account,
+            ],
+            Entry_0: null,
+          }
+        : {
+            STATUS: 0,
+            Entry_0: { USR: "", sites: ["example.org"] },
+            Entry_4: "invalid",
+            Entry_10: { USR: "Passwords not saved" },
+            Entry_count: 3,
+          },
+    )
+    const trace = { id: 1, result: {} }
+    const logins = await apple.logins(
+      "apple",
+      new URL("https://example.com/"),
+      { trace, withoutCodes: true },
+    )
+    expect(logins).toHaveLength(2)
+    expect(secret).not.toHaveBeenCalled()
+    expect(trace.result).toStrictEqual(
+      __KEYWARD_DEBUG__
+        ? {
+            hosts: 2,
+            skippedHosts: 0,
+            listed: 7,
+            invalidEntries: 3,
+            neverSavedEntries: 2,
+            emptyUsernames: 2,
+            candidates: 2,
+            duplicates: 0,
+            siteFiltered: 0,
+            secondaryHostMatches: 0,
+          }
+        : {},
+    )
+  })
+
+  it("distinguishes port collisions and counts secondary hosts only on retained entries", async () => {
+    const apple = new AppleProvider()
+    const entries = [
+      "example.test:8000",
+      "example.test:8001",
+      "example.test:8000",
+      "example.test:8000/other",
+    ].map((site) => ({ USR: "fixture", sites: [site, "192.0.2.1:9000"] }))
+    vi.spyOn(apple.helper, "query").mockResolvedValue({
+      STATUS: 0,
+      Entries: entries,
+    })
+    const trace = { id: 2, result: {} }
+    const logins = await apple.logins("apple", new URL("https://192.0.2.1/"), {
+      trace,
+      withoutCodes: true,
+    })
+    expect(logins).toHaveLength(1)
+    expect(trace.result).toStrictEqual(
+      __KEYWARD_DEBUG__
+        ? {
+            hosts: 1,
+            skippedHosts: 0,
+            listed: 4,
+            invalidEntries: 0,
+            neverSavedEntries: 0,
+            emptyUsernames: 0,
+            candidates: 4,
+            siteFiltered: 0,
+            duplicates: 3,
+            differentSiteDuplicates: 2,
+            portCollisions: 1,
+            secondaryHostMatches: 1,
+          }
+        : {},
+    )
+  })
+
+  it("leaves reply counters absent when no host can be queried", async () => {
+    const apple = new AppleProvider()
+    const query = vi
+      .spyOn(apple.helper, "query")
+      .mockResolvedValue({ STATUS: 3 })
+    const trace = { id: 3, result: {} }
+    await apple.logins("apple", new URL("https://[::1]/"), {
+      trace,
+      withoutCodes: true,
+    })
+    expect(query).not.toHaveBeenCalled()
+    expect(trace.result).toStrictEqual(
+      __KEYWARD_DEBUG__
+        ? {
+            hosts: 0,
+            skippedHosts: 1,
+            candidates: 0,
+            siteFiltered: 0,
+            duplicates: 0,
+          }
+        : {},
+    )
+  })
+
+  it("shares numeric counts with a traced caller joining an untraced request", async () => {
+    const apple = new AppleProvider()
+    const reply = Promise.withResolvers<Record<string, unknown>>()
+    const query = vi.spyOn(apple.helper, "query").mockReturnValue(reply.promise)
+    const trace = { id: 4, result: {} }
+    const first = apple.api.listLogins("example.test")
+    const joined = apple.api.listLogins("example.test", { trace })
+    reply.resolve({ STATUS: 0, Entries: [null, { USR: "" }] })
+    await Promise.all([first, joined])
+    expect(query).toHaveBeenCalledOnce()
+    expect(query.mock.calls[0]?.[2]).toStrictEqual({ timeoutMs: 15_000 })
+    expect(trace.result).toStrictEqual(
+      __KEYWARD_DEBUG__
+        ? {
+            sharedRequests: 1,
+            listed: 2,
+            invalidEntries: 1,
+            neverSavedEntries: 0,
+            emptyUsernames: 1,
+          }
+        : {},
+    )
+  })
+
+  it("keeps null PWD logins without guessing a passkey or issuing a password read", async () => {
+    const apple = new AppleProvider()
+    const page = new URL("https://example.test/login")
+    const sites = [page.hostname]
+    const query = vi.spyOn(apple.helper, "query").mockResolvedValue({
+      STATUS: 0,
+      Entries: [
+        { USR: "demo", PWD: null, sites },
+        { USR: "listed", PWD: "Not Included", sites },
+      ],
+    })
+    vi.spyOn(apple.api, "listCodes").mockResolvedValue([])
+    const logins = await apple.logins("apple", page)
+    expect(logins.map((login) => login.username)).toEqual(["demo", "listed"])
+    const id = loginId("demo", page.hostname)
+    const details = await apple.details("apple", id, page)
+    expect(details).not.toHaveProperty("hasPasskey")
+    expect(query.mock.calls.map(([request]) => request.cmd)).toEqual([
+      Cmd.GetLoginNamesForUrl,
+      Cmd.GetLoginNamesForUrl,
+    ])
+  })
 
   it("lists the logins of sites the settings make equivalent to the page's", async () => {
     await updateSettings({
@@ -257,9 +515,9 @@ describe("AppleProvider.search", () => {
 
   it("does not treat arbitrary search text as a website", async () => {
     const { apple, listLogins } = providerListing(() => listing())
-    expect(await apple.search("apple", "router password")).toEqual({
-      logins: [],
-    })
+    for (const query of ["router password", "sample@example.test"]) {
+      expect(await apple.search("apple", query)).toEqual({ logins: [] })
+    }
     expect(listLogins).not.toHaveBeenCalled()
   })
 })
@@ -276,9 +534,9 @@ describe("AppleProvider reading what a menu offered", () => {
       code: "123",
     }
     vi.spyOn(apple.helper, "ensureConnected").mockResolvedValue()
-    vi.spyOn(apple.helper, "capabilities", "get").mockReturnValue({
-      canFillOneTimeCodes: true,
-    })
+    vi.spyOn(apple.helper, "capabilities", "get").mockReturnValue(
+      new HelperCapabilities({ canFillOneTimeCodes: true }),
+    )
     const query = vi
       .spyOn(apple.helper, "query")
       .mockResolvedValue({ STATUS: 0, Entries: [{ ...entry, source: "totp" }] })
@@ -307,9 +565,9 @@ describe("AppleProvider reading what a menu offered", () => {
     const apple = new AppleProvider()
     const users = ["first"]
     vi.spyOn(apple.helper, "ensureConnected").mockResolvedValue()
-    vi.spyOn(apple.helper, "capabilities", "get").mockReturnValue({
-      canFillOneTimeCodes: true,
-    })
+    vi.spyOn(apple.helper, "capabilities", "get").mockReturnValue(
+      new HelperCapabilities({ canFillOneTimeCodes: true }),
+    )
     vi.spyOn(apple.helper, "query").mockImplementation(async () => ({
       STATUS: 0,
       Entries: users.map((user) => ({
@@ -530,7 +788,6 @@ describe("AppleProvider.save", () => {
       current = listed(after)
     }
     fake.saveLogin.mockImplementation(store)
-    fake.saveLoginAskingForUsername.mockImplementation(store)
     fake.changeLogin.mockImplementation(store)
     return fake
   }
@@ -555,6 +812,11 @@ describe("AppleProvider.save", () => {
     }
   }
 
+  it("does not confirm a named save from a row that already existed", async () => {
+    const { apple } = saving(["demo"], ["demo"])
+    expect(await saveOutcome(apple, "demo")).toBe("apple.saveUnconfirmed")
+  })
+
   it("takes a new entry as stored when macOS asked for the user name", async () => {
     const { apple } = saving(["someone"], ["someone", "typed-on-the-mac"])
     expect(await saveOutcome(apple, "")).toBe("stored")
@@ -570,7 +832,10 @@ describe("AppleProvider.save", () => {
     const page = new URL("http://192.168.1.1:8080/login")
     expect(await saveOutcome(apple, "me", page)).toBe("stored")
     expect(saveLogin).toHaveBeenCalledWith("192.168.1.1", "me", "pw")
-    expect(listLogins.mock.calls.map(([host]) => host)).toEqual(["192.168.1.1"])
+    expect(listLogins.mock.calls.map(([host]) => host)).toEqual([
+      "192.168.1.1",
+      "192.168.1.1",
+    ])
   })
 
   it("confirms a save on a www page, which macOS lists under the bare domain", async () => {
@@ -597,13 +862,9 @@ describe("AppleProvider.save", () => {
   })
 
   it("takes a user name of only spaces as none, which macOS asks for", async () => {
-    const { apple, saveLogin, saveLoginAskingForUsername } = saving(
-      ["someone"],
-      ["someone"],
-    )
+    const { apple, saveLogin } = saving(["someone"], ["someone"])
     expect(await saveOutcome(apple, "  ")).toBe("apple.saveUnconfirmed")
-    expect(saveLoginAskingForUsername).toHaveBeenCalledWith("example.com", "pw")
-    expect(saveLogin).not.toHaveBeenCalled()
+    expect(saveLogin).toHaveBeenCalledExactlyOnceWith("example.com", "", "pw")
   })
 
   it("refuses a login without a password before asking the helper", async () => {
@@ -643,7 +904,7 @@ describe("AppleProvider.update", () => {
     apple: AppleProvider,
     username: string,
     site = "parent.example.com",
-  ): Promise<string> {
+  ) {
     vi.useFakeTimers()
     try {
       const outcome = apple
@@ -665,28 +926,38 @@ describe("AppleProvider.update", () => {
       ["old"],
       ["new"],
     )
-    expect(await updateOutcome(apple, "new")).toBe(
-      loginId("new", "parent.example.com"),
-    )
+    expect(await updateOutcome(apple, "new")).toEqual({
+      loginId: loginId("new", "parent.example.com"),
+      confirmed: true,
+    })
     expect(changeLogin).toHaveBeenCalledWith(
       { username: "old", site: "parent.example.com" },
       { username: "new", password: "new-pw" },
     )
     expect(listLogins.mock.calls.map(([host]) => host)).toEqual([
       "parent.example.com",
+      "parent.example.com",
     ])
+    expect(listLogins).toHaveBeenCalledBefore(changeLogin)
     expect(saveLogin).not.toHaveBeenCalled()
   })
 
   it("keeps the login's username when none is given", async () => {
     const { apple, changeLogin } = changing(["old"], ["old"])
-    expect(await updateOutcome(apple, " ")).toBe(
-      loginId("old", "parent.example.com"),
-    )
+    expect(await updateOutcome(apple, " ")).toEqual({
+      loginId: loginId("old", "parent.example.com"),
+      confirmed: false,
+    })
     expect(changeLogin).toHaveBeenCalledWith(
       { username: "old", site: "parent.example.com" },
       { username: "old", password: "new-pw" },
     )
+  })
+
+  it("does not submit a rename over another existing login", async () => {
+    const { apple, changeLogin } = changing(["old", "new"], ["new"])
+    expect(await updateOutcome(apple, "new")).toBe("apple.passwordMismatch")
+    expect(changeLogin).not.toHaveBeenCalled()
   })
 
   it("does not confirm a cancelled rename from a login on the www host", async () => {

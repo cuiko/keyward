@@ -1,13 +1,12 @@
 import { useMemo, useRef, useState } from "react"
-import type { FieldRow } from "./message-fields"
 import {
-  bodyFromFormFields,
   type Draft,
   DraftError,
   draftFor,
+  type FieldRow,
   type FormField,
   FormFieldError,
-  formDefaults,
+  formFieldsOf,
   methodFor,
   parseBody,
   type Transport,
@@ -16,104 +15,106 @@ import {
 } from "./request"
 
 type Mode = "form" | "json"
-type EditorDraft = Omit<Draft, "json"> & { body: string | FieldRow[] }
+type EditorDraft = Draft<string | FieldRow[]>
 
-function rows(json: string, optional?: FormField["suggestion"]): FieldRow[] {
-  return formDefaults(json, optional).map((field) => ({
+function editorBody(
+  mode: Mode,
+  body: Draft["body"],
+  optional?: FormField["suggestion"],
+): EditorDraft["body"] {
+  if (mode === "json") return JSON.stringify(body, null, 2)
+  return formFieldsOf(body, optional).map((field) => ({
     ...field,
     id: crypto.randomUUID(),
   }))
 }
 
 function template(kind: Transport, cmd: string, mode: Mode): EditorDraft {
-  const { json, ...fields } = draftFor(kind, cmd)
+  const { body, ...fields } = draftFor(kind, cmd)
   return {
     ...fields,
-    body:
-      mode === "form" ? rows(json, methodFor(kind, cmd)?.optionalField) : json,
+    body: editorBody(mode, body, methodFor(kind, cmd)?.optionalField),
   }
 }
 
-function readBody(body: EditorDraft["body"]) {
-  if (typeof body === "string") return { json: body, issue: null }
-  try {
-    return {
-      json: JSON.stringify(bodyFromFormFields(body), null, 2),
-      issue: null,
-    }
-  } catch (error) {
-    if (!(error instanceof FormFieldError)) throw error
-    return { json: null, issue: error }
-  }
-}
-
-function first(kind: Transport) {
-  return String(templates[kind][0]?.cmd)
-}
+const initialCommand = String(templates.rawQuery[0]?.cmd)
 
 export function useDraft() {
-  const [chosen, setChosen] = useState({
-    rawQuery: first("rawQuery"),
-    rawPlain: first("rawPlain"),
-    rawPost: first("rawPost"),
-  })
-  // Each transport has one custom draft in addition to its explicitly selected templates.
+  const [chosen, setChosen] = useState(initialCommand)
+  const [advanced, setAdvanced] = useState(false)
+  const lastCustom = useRef<Transport | null>(null)
   const saved = useRef(new Map<string, EditorDraft>())
   const [draft, setDraft] = useState(() =>
-    template("rawQuery", first("rawQuery"), "form"),
+    template("rawQuery", initialCommand, "form"),
   )
   const [error, setError] = useState<DraftError | null>(null)
   const { kind } = draft
   const mode: Mode = typeof draft.body === "string" ? "json" : "form"
-  const { json, issue } = useMemo(() => readBody(draft.body), [draft.body])
-  const method = methodFor(kind, chosen[kind])
+  // Keep incomplete input in the draft. Transport edits do not reparse the body.
+  const parsed = useMemo(() => {
+    try {
+      return parseBody(draft.body)
+    } catch (failure) {
+      if (failure instanceof DraftError || failure instanceof FormFieldError)
+        return failure
+      throw failure
+    }
+  }, [draft.body])
+  const method = methodFor(kind, chosen)
   const selected =
-    draft.cmd === chosen[kind] &&
-    (kind !== "rawQuery" || method?.name === draft.qid)
+    draft.cmd === chosen && (kind !== "rawQuery" || method?.name === draft.qid)
       ? method
       : undefined
+
+  const defaults = draftFor(kind, chosen)
+  const advancedChanged =
+    !selected ||
+    draft.urlMode !== defaults.urlMode ||
+    draft.replyCmd !== defaults.replyCmd ||
+    draft.timeoutMs !== defaults.timeoutMs
 
   function update(change: Partial<EditorDraft>) {
     // Keep the template's last edit before a manual command or QID change forks it.
     if (selected && ("cmd" in change || "qid" in change))
       saved.current.set(`${kind}:${draft.cmd}`, draft)
     setDraft((current) => ({ ...current, ...change }))
-    if (
-      error &&
-      (error.input === "json" ? "body" in change : error.input in change)
-    )
-      setError(null)
+    if (error && error.input in change) setError(null)
   }
 
-  function select(cmd: string, next: Transport = kind) {
+  function select(cmd: string, transport?: Transport) {
+    // A custom draft never crosses transports, even when a method has just changed.
+    const next = transport ?? (cmd ? kind : (lastCustom.current ?? kind))
     const current = selected ? draft.cmd : ""
     saved.current.set(`${kind}:${current}`, draft)
-    setChosen({ ...chosen, [kind]: current, [next]: cmd })
+    if (!selected) lastCustom.current = kind
+    setChosen(cmd)
+    setAdvanced(!cmd)
     const previous = saved.current.get(`${next}:${cmd}`)
     setDraft(previous ?? template(next, cmd, next === kind ? mode : "form"))
     setError(null)
   }
 
-  function validate<T>(action: (value: string) => T) {
-    if (json === null) return
+  function editBody(change: (body: Draft["body"]) => EditorDraft["body"]) {
+    if (parsed instanceof FormFieldError) return
+    if (parsed instanceof DraftError) return setError(parsed)
     try {
-      return action(json)
+      update({ body: change(parsed) })
     } catch (failure) {
       if (!(failure instanceof DraftError)) throw failure
       setError(failure)
-      return undefined
     }
   }
 
   const prepared = useMemo(() => {
-    if (json === null) return null
+    if (parsed instanceof FormFieldError) return null
+    if (parsed instanceof DraftError) return parsed
     try {
-      return toRequest({ ...draft, json })
+      return toRequest({ ...draft, body: parsed })
     } catch (failure) {
       if (!(failure instanceof DraftError)) throw failure
       return failure
     }
-  }, [draft, json])
+  }, [draft, parsed])
 
   return {
     kind,
@@ -121,34 +122,34 @@ export function useDraft() {
     selected,
     mode,
     error,
-    issue,
+    body: parsed instanceof Error ? null : parsed,
+    issue: parsed instanceof FormFieldError ? parsed : null,
     update,
     select,
+    advanced,
+    advancedChanged,
+    changeAdvanced(open: boolean) {
+      setAdvanced(open)
+      if (!open && error && error.input !== "body") setError(null)
+    },
     preview: prepared instanceof DraftError ? null : prepared,
-    changeKind: (next: Transport) => select(chosen[next], next),
-    reset: () => update(template(kind, chosen[kind], mode)),
+    changeTransport: (next: Transport) => select("", next),
+    reset: () => update(template(kind, chosen, mode)),
     addOptional({ key, value }: NonNullable<FormField["suggestion"]>) {
-      validate((source) => {
-        const body = parseBody(source)
-        if (!Object.hasOwn(body, key))
-          update({ body: JSON.stringify({ ...body, [key]: value }, null, 2) })
-      })
+      editBody((body) =>
+        Object.hasOwn(body, key)
+          ? draft.body
+          : JSON.stringify({ ...body, [key]: value }, null, 2),
+      )
     },
     switchMode(next: Mode) {
       if (next !== mode)
-        validate((value) =>
-          update({
-            body:
-              next === "form" ? rows(value, selected?.optionalField) : value,
-          }),
-        )
+        editBody((body) => editorBody(next, body, selected?.optionalField))
     },
-    format: () =>
-      validate((value) =>
-        update({ body: JSON.stringify(parseBody(value), null, 2) }),
-      ),
+    format: () => editBody((body) => JSON.stringify(body, null, 2)),
     request() {
       if (prepared instanceof DraftError) {
+        if (prepared.input !== "body") setAdvanced(true)
         setError(prepared)
         return undefined
       }

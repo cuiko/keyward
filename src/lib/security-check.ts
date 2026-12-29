@@ -1,4 +1,6 @@
+import { diagnostics } from "@/lib/diagnostics"
 import { VaultError } from "./providers/types"
+import { fetchService } from "./service-http"
 import { isLoopbackHost, siteDomainOf } from "./site"
 import changeUrls from "./site-data/apple-change-password-urls.json"
 
@@ -22,16 +24,42 @@ export async function checkPasswordBreach(password: string): Promise<number> {
   const hash = await sha1HexUpper(password)
   const prefix = hash.slice(0, 5)
   const suffix = hash.slice(5)
-  let response: Response
+  const span = __KEYWARD_DEBUG__
+    ? diagnostics?.begin({
+        channel: "http",
+        source: "breach",
+        operation: "password.range",
+        method: "GET",
+      })
+    : undefined
+  let body: string
+  let response: Response | undefined
   try {
-    response = await fetch(`https://api.pwnedpasswords.com/range/${prefix}`, {
-      method: "GET",
-      headers: { "Add-Padding": "true" },
-      cache: "no-store",
-      credentials: "omit",
-      redirect: "error",
-    })
+    response = await fetchService(
+      `https://api.pwnedpasswords.com/range/${prefix}`,
+      {
+        method: "GET",
+        headers: { "Add-Padding": "true" },
+      },
+    )
+    if (!response.ok)
+      throw new VaultError(
+        `Breach check responded with status ${response.status}`,
+        "network",
+      )
+    body = await response.text()
+    span?.finish({ status: "ok", httpStatus: response.status })
   } catch (error) {
+    const failure =
+      error instanceof Error && error.name === "TimeoutError"
+        ? "timeout"
+        : "network"
+    span?.finish({
+      status: "error",
+      httpStatus: response?.status,
+      error: response && !response.ok ? "http" : failure,
+    })
+    if (error instanceof VaultError) throw error
     throw new VaultError(
       "Could not reach the breach check service",
       "network",
@@ -40,12 +68,6 @@ export async function checkPasswordBreach(password: string): Promise<number> {
       },
     )
   }
-  if (!response.ok)
-    throw new VaultError(
-      `Breach check responded with status ${response.status}`,
-      "network",
-    )
-  const body = await response.text()
   for (const line of body.split(/\r?\n/)) {
     const [candidate, countText] = line.trim().split(":")
     if (!candidate || !countText) continue

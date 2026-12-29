@@ -68,7 +68,7 @@ interface TransferLoginInput {
 }
 
 export interface TransferLoginResult {
-  outcome: "created" | "updated"
+  outcome: "created" | "updated" | "unconfirmed"
   moved: boolean
   /** Set when the target took the login but the original could not be moved to the trash. */
   originalKept?: boolean
@@ -363,8 +363,8 @@ async function writeLogin(
     return "created"
   }
   if (!existing.editable) throw new VaultError("Read-only item", "notEditable")
-  await target.update(targetVaultId, existing.loginId, newLogin)
-  return "updated"
+  const update = await target.update(targetVaultId, existing.loginId, newLogin)
+  return update.confirmed ? "updated" : "unconfirmed"
 }
 
 /** Hands the login's authenticator key to the target's own app; false when there is none to give. */
@@ -413,7 +413,7 @@ export async function transferLogin(
       ? { outcome, moved: false, totpSetupRequested: true }
       : { outcome, moved: false }
   }
-  if (!input.move) return { outcome, moved: false }
+  if (!input.move || outcome === "unconfirmed") return { outcome, moved: false }
   const trashed = await trashOriginal(
     transfer.source,
     input.sourceVaultId,

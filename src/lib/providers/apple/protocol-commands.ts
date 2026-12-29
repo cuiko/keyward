@@ -1,86 +1,84 @@
 import type { HelperSession } from "./helper-session"
-import { Action, Cmd } from "./protocol"
+import { Cmd } from "./protocol"
+import {
+  type LoginFields,
+  loginNamesQuery,
+  oneTimeCodeQuery,
+  oneTimeCodesQuery,
+  passwordQuery,
+  SAVE_OPTIONS,
+  saveLoginQuery,
+  siteStatusMessage,
+} from "./protocol-messages"
 
-type QuerySession = Pick<HelperSession, "query">
-const LIST_TIMEOUT_MS = 15_000
-/** A save waits for the user to answer macOS's confirmation. */
-const SAVE_TIMEOUT_MS = 10 * 60_000
+export type { LoginFields } from "./protocol-messages"
+
+export type CommandSession = Pick<HelperSession, "ask" | "query" | "post">
+
+const LIST_OPTIONS = { timeoutMs: 15_000 }
+// A new read supersedes the previous wait, even if macOS never replies.
+const READ_OPTIONS = { timeoutMs: null, newestOnly: true }
+
+function listingOptions(parentId?: number) {
+  return __KEYWARD_DEBUG__ && parentId !== undefined
+    ? { ...LIST_OPTIONS, parentId }
+    : LIST_OPTIONS
+}
+
+type LaunchFields =
+  | {
+      searchQueryURL: string
+      newPasswordWithSuggestedURL?: never
+      setUpTOTPPageURL?: never
+      setUpTOTPURI?: never
+    }
+  | {
+      searchQueryURL?: never
+      newPasswordWithSuggestedURL: string
+      setUpTOTPPageURL?: never
+      setUpTOTPURI?: never
+    }
+  | {
+      searchQueryURL?: never
+      newPasswordWithSuggestedURL?: never
+      setUpTOTPPageURL: string
+      setUpTOTPURI: string
+    }
 
 /** Standard messages issued by HelperApi. Matching and interpretation live above this layer. */
-export function getSiteStatus(
-  session: Pick<HelperSession, "ask">,
-  host: string,
-) {
-  return session.ask(
-    {
-      cmd: Cmd.SiteStatus,
-      payload: JSON.stringify({ TID: "CmdSetIconNTitle", URL: host }),
-    },
-    { timeoutMs: LIST_TIMEOUT_MS },
-  )
-}
+export class HelperCommands {
+  constructor(private readonly session: CommandSession) {}
 
-export function getLoginNamesForUrl(session: QuerySession, host: string) {
-  return session.query(
-    { cmd: Cmd.GetLoginNamesForUrl, url: host },
-    { ACT: Action.GhostSearch, URL: host },
-    { timeoutMs: LIST_TIMEOUT_MS },
-  )
-}
+  getSiteStatus(host: string) {
+    return this.session.ask(siteStatusMessage(host), LIST_OPTIONS)
+  }
 
-export function getPasswordForLoginName(
-  session: QuerySession,
-  site: string,
-  username: string,
-) {
-  return session.query(
-    { cmd: Cmd.GetPasswordForLoginName, url: site },
-    { ACT: Action.Search, URL: site, USR: username },
-    { timeoutMs: null, newestOnly: true },
-  )
-}
+  getLoginNamesForUrl(host: string, parentId?: number) {
+    const { body, ...request } = loginNamesQuery(host)
+    return this.session.query(request, body, listingOptions(parentId))
+  }
 
-export function getOneTimeCodes(session: QuerySession, frameURLs: string[]) {
-  return session.query(
-    { cmd: Cmd.GetOneTimeCodes },
-    { ACT: Action.GhostSearch, TYPE: "oneTimeCodes", frameURLs },
-    { timeoutMs: LIST_TIMEOUT_MS },
-  )
-}
+  getPasswordForLoginName(site: string, username: string) {
+    const { body, ...request } = passwordQuery(site, username)
+    return this.session.query(request, body, READ_OPTIONS)
+  }
 
-export interface LoginFields {
-  URL?: string
-  USR?: string
-  NURL: string
-  NUSR: string
-  NPWD: string
-}
+  getOneTimeCodes(frameURLs: string[], parentId?: number) {
+    const { body, ...request } = oneTimeCodesQuery(frameURLs)
+    return this.session.query(request, body, listingOptions(parentId))
+  }
 
-export function setPasswordForLogin(
-  session: QuerySession,
-  fields: LoginFields,
-) {
-  return session.query(
-    { cmd: Cmd.SetPasswordForLoginNameAndUrl },
-    { ACT: Action.MaybeAdd, URL: "", USR: "", PWD: "", ...fields },
-    // The helper answers a save as it answers a listing.
-    { timeoutMs: SAVE_TIMEOUT_MS, replyCmd: Cmd.GetLoginNamesForUrl },
-  )
-}
+  setPasswordForLogin(fields: LoginFields) {
+    const { body, ...request } = saveLoginQuery(fields)
+    return this.session.query(request, body, SAVE_OPTIONS)
+  }
 
-export function getOneTimeCode(
-  session: QuerySession,
-  frameURLs: string[],
-  username: string,
-) {
-  return session.query(
-    { cmd: Cmd.DidFillOneTimeCode },
-    {
-      ACT: Action.Search,
-      TYPE: "oneTimeCodes",
-      frameURLs,
-      ...(username ? { username } : {}),
-    },
-    { timeoutMs: null, newestOnly: true },
-  )
+  getOneTimeCode(frameURLs: string[], username: string) {
+    const { body, ...request } = oneTimeCodeQuery(frameURLs, username)
+    return this.session.query(request, body, READ_OPTIONS)
+  }
+
+  launchPasswordsApp(fields?: LaunchFields): void {
+    this.session.post({ cmd: Cmd.LaunchPasswordsApp, ...fields })
+  }
 }

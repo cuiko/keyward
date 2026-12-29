@@ -10,26 +10,43 @@ import "./json.css"
 
 hljs.registerLanguage("json", jsonLanguage)
 
-export function Json({
-  title,
+export function JsonCode({
   value,
-  outbound = false,
-  note,
-  delivery,
+  direction,
 }: {
-  title: string
   value: unknown
-  outbound?: boolean
-  note?: string
-  delivery?: string
+  direction?: "request" | "response"
 }) {
-  const Direction = outbound ? ArrowUpRightIcon : ArrowDownLeftIcon
   const markup = useMemo(
     () =>
       hljs.highlight(JSON.stringify(value, null, 2), { language: "json" })
         .value,
     [value],
   )
+  return (
+    <code
+      data-direction={direction}
+      className="debug-json"
+      // biome-ignore lint/security/noDangerouslySetInnerHtml: highlight.js escapes the serialized JSON.
+      dangerouslySetInnerHTML={{ __html: markup }}
+    />
+  )
+}
+
+export function Json({
+  title,
+  value,
+  outbound = false,
+  note,
+  showHelp,
+}: {
+  title: string
+  value: unknown
+  outbound?: boolean
+  note?: string
+  showHelp?: boolean
+}) {
+  const Direction = outbound ? ArrowUpRightIcon : ArrowDownLeftIcon
   return (
     <div className={cn("min-w-0 px-4 py-3", !outbound && "bg-card")}>
       <h3 className="mb-2 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
@@ -40,6 +57,9 @@ export function Json({
           )}
         />
         {title}
+        {showHelp && (
+          <FieldHelp name={labels().delivery} hint={labels().deliveryHelp} />
+        )}
         {note && (
           <span className="ml-auto font-normal text-muted-foreground tabular-nums">
             {note}
@@ -47,19 +67,8 @@ export function Json({
         )}
       </h3>
       <pre className="font-mono text-[13px] leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">
-        <code
-          data-direction={outbound ? "request" : "response"}
-          className="debug-json"
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: highlight.js escapes the serialized JSON.
-          dangerouslySetInnerHTML={{ __html: markup }}
-        />
+        <JsonCode value={value} direction={outbound ? "request" : "response"} />
       </pre>
-      {delivery && (
-        <div className="mt-2 flex items-center gap-1 text-xs leading-5 text-muted-foreground">
-          <FieldHelp name={labels().delivery} hint={labels().deliveryHelp} />
-          {delivery}
-        </div>
-      )}
     </div>
   )
 }
@@ -103,18 +112,13 @@ export function RequestJson({
   request: Entry["request"]
   title: string
 }) {
-  const text = labels()
   const value = useMemo(() => displayRequest(request), [request])
-  let delivery: string | undefined
-  if (request.kind === "rawQuery")
-    delivery =
-      request.url === undefined ? text.queryWithoutUrl : text.queryDelivery
   return (
     <Json
       title={title}
       note={requestNote(request)}
       value={value}
-      delivery={delivery}
+      showHelp={request.kind === "rawQuery"}
       outbound
     />
   )

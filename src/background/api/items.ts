@@ -4,6 +4,7 @@ import type {
   Folder,
   LoginDetails,
   LoginEdit,
+  LoginUpdate,
   NewLoginDetails,
   NoteDetails,
   OneTimeCode,
@@ -119,7 +120,7 @@ export type ItemApi = {
       password: string
       username?: string
     }
-    result: { loginId: string } | null
+    result: LoginUpdate | null
   }
   /**
    * Hands an authenticator key, an `otpauth://` URI or a setup key, to a login's vault. Apple

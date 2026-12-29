@@ -28,6 +28,22 @@ export const Cmd = {
   DidCancelPINPairing: 19,
 } as const
 
+/** These commands are emitted independently of any request. */
+export type HelperNotification =
+  | typeof Cmd.PasswordsDisabled
+  | typeof Cmd.ReloginNeeded
+  | typeof Cmd.OneTimeCodeAvailable
+
+export function isHelperNotification(
+  value: unknown,
+): value is HelperNotification {
+  return (
+    value === Cmd.PasswordsDisabled ||
+    value === Cmd.ReloginNeeded ||
+    value === Cmd.OneTimeCodeAvailable
+  )
+}
+
 export const Action = {
   Search: 2,
   MaybeAdd: 4,
@@ -50,21 +66,6 @@ export const QueryStatus = {
   NoResults: 3,
   InvalidSession: 9,
 } as const
-
-export interface HelperCapabilities {
-  shouldUseBase64?: boolean
-  secretSessionVersion?: number
-  canSaveAccountWithEmptyUserName?: boolean
-  canOpenPasswordsAppToNewPasswordSheet?: boolean
-  canFillOneTimeCodes?: boolean
-  /** The Passwords app can set up a verification code from an `otpauth://` URI. */
-  scanForOTPURI?: boolean
-}
-
-/** The capabilities a helper's hello names; a reply without them names none. */
-export function capabilitiesOf(value: unknown): HelperCapabilities {
-  return isRecord(value) ? value : {}
-}
 
 export function encodePake(message: object): string {
   return utf8(JSON.stringify(message)).toBase64()
@@ -135,36 +136,4 @@ export class SecureSession {
     )
     return JSON.parse(fromUtf8(new Uint8Array(plain)))
   }
-}
-
-/** The entry listed for a site whose passwords are never saved; its words are joined by no-break spaces. */
-const NEVER_SAVED = "Passwords not saved"
-
-/** Whether a listed entry says the user chose never to save passwords for the site. */
-export function isNeverSavedEntry(entry: Record<string, unknown>): boolean {
-  return (
-    typeof entry.USR === "string" &&
-    entry.USR.replace(/\s/g, " ") === NEVER_SAVED
-  )
-}
-
-/**
- * Whether a listed entry is a login. Listings mark every login alike, including one with only a
- * passkey, so logins without a password cannot be told apart here.
- */
-export function isLoginEntry(entry: Record<string, unknown>): boolean {
-  return typeof entry.USR === "string" && !isNeverSavedEntry(entry)
-}
-
-/** Login entries of a query reply; older helpers list them as `Entry_<n>` keys instead of `Entries`. */
-export function entriesOf(
-  reply: Record<string, unknown>,
-): Record<string, unknown>[] {
-  const listed = Array.isArray(reply.Entries)
-    ? reply.Entries
-    : Object.entries(reply)
-        .filter(([key]) => key.startsWith("Entry_"))
-        .sort(([first], [second]) => first.localeCompare(second))
-        .map(([, value]) => value)
-  return listed.filter(isRecord)
 }

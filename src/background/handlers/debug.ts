@@ -24,112 +24,130 @@ function command(value: unknown): number {
   return value
 }
 
+function messageFields(value: unknown) {
+  if (!isRecord(value)) throw new VaultError("Invalid message", "invalidInput")
+  return value
+}
+
 function requestKey(sender: Sender, requestId: unknown) {
   const id = requireText(requestId, "requestId", 128)
   if (!id) throw new VaultError("Missing request ID", "invalidInput")
   return `${sender.documentId ?? sender.tab?.id}:${id}`
 }
 
+class DebugProtocol {
+  private readonly pending = new Map<string, AbortController>()
+
+  constructor(private readonly helper: DebugSession) {}
+
+  async session(request: Record<string, unknown>) {
+    const { helper } = this
+    switch (request.kind) {
+      case "state":
+        break
+      case "refresh":
+        if (helper.getState().phase !== "disabled")
+          await helper.ensureConnected()
+        break
+      case "startPairing":
+        await helper.startPairing(false)
+        break
+      case "cancelPairing":
+        await helper.cancelPairing()
+        break
+      case "submitCode": {
+        const code = requireText(request.code, "code", 6)
+        if (!/^\d{6}$/.test(code))
+          throw new VaultError("Invalid pairing code", "invalidInput")
+        await helper.submitCode(code)
+        break
+      }
+      case "lock":
+        helper.lock()
+        break
+      default:
+        throw new VaultError("Unknown session action", "invalidInput")
+    }
+    return helper.getState()
+  }
+
+  cancel(sender: Sender, requestId: unknown) {
+    const controller = this.pending.get(requestKey(sender, requestId))
+    if (!controller || controller.signal.aborted) return false
+    controller.abort(new VaultError("Request cancelled", "cancelled"))
+    return true
+  }
+
+  async send(request: Record<string, unknown>, sender: Sender) {
+    const { kind, timeoutMs, replyCmd } = request
+    const cmd = command(request.cmd)
+    if (kind === "rawPost") {
+      const fields = messageFields(request.message)
+      await this.helper.ensureConnected()
+      this.helper.post({ ...fields, cmd })
+      return null
+    }
+    if (kind !== "rawPlain" && kind !== "rawQuery")
+      throw new VaultError("Unknown transport", "invalidInput")
+    if (
+      typeof timeoutMs !== "number" ||
+      !Number.isInteger(timeoutMs) ||
+      timeoutMs <= 0 ||
+      timeoutMs > 2147483647
+    )
+      throw new VaultError("Invalid timeout", "invalidInput")
+
+    const key = requestKey(sender, request.requestId)
+    if (this.pending.has(key))
+      throw new VaultError("Duplicate request ID", "invalidInput")
+    const controller = new AbortController()
+    const options = {
+      timeoutMs,
+      ...(sender.activityId !== undefined && { parentId: sender.activityId }),
+      ...(replyCmd === undefined ? {} : { replyCmd: command(replyCmd) }),
+      signal: controller.signal,
+    }
+    // Reserve the ID before connection or encryption starts, until the helper settles.
+    this.pending.set(key, controller)
+    try {
+      if (kind === "rawPlain") {
+        const fields = messageFields(request.message)
+        return await this.helper.ask({ ...fields, cmd }, options)
+      }
+
+      const qid = requireText(request.qid, "qid", 256)
+      if (!qid.trim() || !isRecord(request.body))
+        throw new VaultError("Invalid query", "invalidInput")
+      const url =
+        request.url === undefined
+          ? undefined
+          : requireText(request.url, "url", 4096)
+      return await this.helper.exchange(
+        { cmd, qid, ...(url === undefined ? {} : { url }) },
+        request.body,
+        options,
+      )
+    } finally {
+      this.pending.delete(key)
+    }
+  }
+}
+
 /** Only the options page in a debug build has access to the session transport. */
 export function debugHandlers(helper: DebugSession): Handlers<DebugApi> {
-  const pending = new Map<string, AbortController>()
+  const protocol = new DebugProtocol(helper)
   return {
     "options.appleSession": {
       allow: ["options"],
-      handle: async (request: Record<string, unknown>) => {
-        switch (request.kind) {
-          case "state":
-            break
-          case "refresh":
-            if (helper.getState().phase !== "disabled")
-              await helper.ensureConnected()
-            break
-          case "startPairing":
-            await helper.startPairing(false)
-            break
-          case "cancelPairing":
-            await helper.cancelPairing()
-            break
-          case "submitCode": {
-            const code = requireText(request.code, "code", 6)
-            if (!/^\d{6}$/.test(code))
-              throw new VaultError("Invalid pairing code", "invalidInput")
-            await helper.submitCode(code)
-            break
-          }
-          case "lock":
-            helper.lock()
-            break
-          default:
-            throw new VaultError("Unknown session action", "invalidInput")
-        }
-        return helper.getState()
-      },
+      handle: (request) => protocol.session(request),
     },
     "options.cancelAppleProtocol": {
       allow: ["options"],
-      handle: ({ requestId }, sender) => {
-        const controller = pending.get(requestKey(sender, requestId))
-        if (!controller || controller.signal.aborted) return false
-        controller.abort(new VaultError("Request cancelled", "cancelled"))
-        return true
-      },
+      handle: ({ requestId }, sender) => protocol.cancel(sender, requestId),
     },
     "options.appleProtocol": {
       allow: ["options"],
-      handle: async (request: Record<string, unknown>, sender) => {
-        const { kind } = request
-        const cmd = command(request.cmd)
-        if (kind === "rawPost") {
-          if (!isRecord(request.message))
-            throw new VaultError("Invalid message", "invalidInput")
-          await helper.ensureConnected()
-          helper.post({ ...request.message, cmd })
-          return null
-        }
-        if (kind !== "rawPlain" && kind !== "rawQuery")
-          throw new VaultError("Unknown transport", "invalidInput")
-        const { timeoutMs, replyCmd } = request
-        if (
-          typeof timeoutMs !== "number" ||
-          !Number.isInteger(timeoutMs) ||
-          timeoutMs <= 0 ||
-          timeoutMs > 2147483647
-        )
-          throw new VaultError("Invalid timeout", "invalidInput")
-        const key = requestKey(sender, request.requestId)
-        if (pending.has(key))
-          throw new VaultError("Duplicate request ID", "invalidInput")
-        const controller = new AbortController()
-        const options = {
-          timeoutMs,
-          ...(replyCmd === undefined ? {} : { replyCmd: command(replyCmd) }),
-          signal: controller.signal,
-        }
-        // Register before connection or encryption starts. Cancellation also prevents a late send.
-        pending.set(key, controller)
-        try {
-          if (kind === "rawPlain") {
-            if (!isRecord(request.message))
-              throw new VaultError("Invalid message", "invalidInput")
-            return await helper.ask({ ...request.message, cmd }, options)
-          }
-          const qid = requireText(request.qid, "qid", 256)
-          if (!qid.trim() || !isRecord(request.body))
-            throw new VaultError("Invalid query", "invalidInput")
-          const url =
-            request.url === undefined
-              ? undefined
-              : requireText(request.url, "url", 4096)
-          return await helper.exchange(
-            { cmd, qid, ...(url === undefined ? {} : { url }) },
-            request.body,
-            options,
-          )
-        } finally {
-          pending.delete(key)
-        }
-      },
+      handle: (request, sender) => protocol.send(request, sender),
     },
   }
 }

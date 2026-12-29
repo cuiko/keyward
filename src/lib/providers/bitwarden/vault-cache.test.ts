@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing/fake-browser"
+import { MatchType, updateSettings } from "@/lib/settings"
 import { loadSyncedAt, saveSync } from "./account-store"
 import { BitwardenProvider } from "./bitwarden-provider"
 import type { VaultCrypto } from "./crypto"
@@ -510,6 +511,118 @@ describe("VaultCache answering a page with no decrypted vault in memory", () => 
     expect(await provider.logins(vaultId, page)).toEqual(expected)
     expect((await provider.allItems(vaultId)).logins[0]?.host).toBe(
       "unrelated.test",
+    )
+  })
+
+  it("counts only the successful first match for each login, on cold and cached reads", async () => {
+    await updateSettings({
+      defaultMatch: MatchType.Host,
+      equivalentDomains: [["other.test", "alias.test"]],
+    })
+    const page = new URL("https://shop.example.test/login")
+    const saved = (uri: string, match: MatchType | null) => ({
+      Uri: enc(uri),
+      Match: match,
+    })
+    const login = (id: string, ...uris: ReturnType<typeof saved>[]) => {
+      const cipher = loginCipher(id, "Synthetic")
+      return { ...cipher, Login: { ...cipher.Login, Uris: uris } }
+    }
+    const ciphers = [
+      login("domain", saved("https://equivalent.test", MatchType.Domain)),
+      login(
+        "host",
+        saved("https://shop.example.test:9443/", null),
+        saved("https://shop.example.test/", null),
+        saved(page.href, MatchType.Exact),
+      ),
+      login(
+        "prefix",
+        saved("https://shop.example.test/log", MatchType.StartsWith),
+      ),
+      login("exact", saved(page.href, MatchType.Exact)),
+      login(
+        "regex",
+        saved(
+          "^https://shop[.]example[.]test/login$",
+          MatchType.RegularExpression,
+        ),
+      ),
+      login("unused", saved(page.href, MatchType.Never)),
+      login("no-address"),
+      login("different-port", saved("https://shop.example.test:8443/", null)),
+      {
+        ...login("broken", saved(page.href, MatchType.Exact)),
+        Name: "unreadable",
+      },
+    ]
+    const { vaultId } = await seedUnlockedAccount({
+      userKey,
+      userId: "test-match-counts",
+      syncData: {
+        Profile: {},
+        Ciphers: ciphers,
+        Domains: { EquivalentDomains: [["example.test", "equivalent.test"]] },
+      },
+    })
+    const crypto = countingCrypto()
+    const provider = new BitwardenProvider(async () => crypto.vaultCrypto)
+    const cold = { id: 1, result: {} }
+    const matches = await provider.logins(vaultId, page, {
+      passive: true,
+      trace: cold,
+    })
+    expect(matches.map(({ id }) => id)).toEqual([
+      "domain",
+      "host",
+      "prefix",
+      "exact",
+      "regex",
+    ])
+    const counts = {
+      defaultMatch: MatchType.Host,
+      equivalentGroups: 2,
+      domainMatches: 1,
+      portMismatches: 1,
+      noAddresses: 1,
+      disabledLogins: 1,
+      hostMatches: 1,
+      prefixMatches: 1,
+      exactMatches: 1,
+      regexMatches: 1,
+    }
+    expect(cold.result).toStrictEqual(
+      __KEYWARD_DEBUG__
+        ? {
+            ...counts,
+            cacheHit: false,
+            candidates: 9,
+            unreadable: 1,
+          }
+        : {},
+    )
+    const baseline = countingCrypto()
+    const untraced = new BitwardenProvider(async () => baseline.vaultCrypto)
+    expect(await untraced.logins(vaultId, page, { passive: true })).toEqual(
+      matches,
+    )
+    expect(crypto.decrypted()).toBe(baseline.decrypted())
+    await provider.allItems(vaultId)
+    const before = crypto.decrypted()
+    const warm = { id: 2, result: {} }
+    expect(await provider.logins(vaultId, page, { trace: warm })).toEqual(
+      matches,
+    )
+    expect(crypto.decrypted()).toBe(before)
+    expect(warm.result).toStrictEqual(
+      __KEYWARD_DEBUG__
+        ? {
+            ...counts,
+            cacheHit: true,
+            candidates: 8,
+            cachedUnreadable: 1,
+          }
+        : {},
     )
   })
 

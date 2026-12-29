@@ -104,6 +104,7 @@ export type PopupApi = {
     result: { page: PageInfo | null; vaults: VaultView[] }
   }
   "popup.resume": { payload: { host: string }; result: null }
+  "popup.clearSearch": { payload: { searchId: string }; result: null }
   "popup.pin": {
     payload: { host: string; vaultId: string; loginId: string; pinned: boolean }
     result: null

@@ -1,5 +1,6 @@
-import { clipboardWrite, secretCopied } from "@/lib/clipboard-message"
-import { isRecord } from "@/lib/guards"
+import { clipboardMessage } from "@/lib/clipboard-message"
+import { secretCopied } from "@/lib/clipboard-state"
+import { diagnostics } from "@/lib/diagnostics"
 import { VaultError } from "@/lib/providers/types"
 import { serialQueue } from "@/lib/serial-queue"
 import { getSettings } from "@/lib/settings"
@@ -28,10 +29,23 @@ async function ensureOffscreen(): Promise<void> {
 
 async function write(text: string): Promise<void> {
   await ensureOffscreen()
+  const span = __KEYWARD_DEBUG__
+    ? diagnostics?.begin({
+        channel: "clipboard",
+        source: "background",
+        operation: "write",
+      })
+    : undefined
   try {
-    const reply = await browser.runtime.sendMessage(clipboardWrite(text))
-    if (!isRecord(reply) || reply.ok !== true)
+    const reply = await browser.runtime
+      .sendMessage(clipboardMessage.write(text))
+      .catch(() => null)
+    if (!clipboardMessage.succeeded(reply))
       throw new VaultError("Could not write to the clipboard", "clipboard")
+    if (__KEYWARD_DEBUG__) span?.finish({ status: "ok" })
+  } catch (error) {
+    if (__KEYWARD_DEBUG__) span?.finish({ status: "error", error: "clipboard" })
+    throw error
   } finally {
     // The queue keeps the next write from racing teardown. A failed close must
     // not prevent a successful copy from getting its clear alarm.

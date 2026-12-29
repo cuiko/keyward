@@ -31,6 +31,9 @@ describe("security checks", () => {
       expect.objectContaining({
         headers: { "Add-Padding": "true" },
         redirect: "error",
+        credentials: "omit",
+        cache: "no-store",
+        signal: expect.any(AbortSignal),
       }),
     )
 
@@ -40,6 +43,17 @@ describe("security checks", () => {
       vi.fn(async () => new Response("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:0")),
     )
     expect(await checkPasswordBreach("k9#Tv!82qM$pL4@wX7zN")).toBe(0)
+  })
+
+  it("reports an interrupted response body as a network failure without retrying", async () => {
+    const response = new Response("unused")
+    vi.spyOn(response, "text").mockRejectedValue(new Error("body interrupted"))
+    const request = vi.fn(async () => response)
+    vi.stubGlobal("fetch", request)
+    await expect(checkPasswordBreach("fixture-only")).rejects.toMatchObject({
+      code: "network",
+    })
+    expect(request).toHaveBeenCalledOnce()
   })
 
   it("builds /.well-known/change-password URLs and flags non-local HTTP URIs", () => {

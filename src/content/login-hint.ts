@@ -1,3 +1,4 @@
+import { dequal } from "dequal/lite"
 import type { ContentScriptContext } from "wxt/utils/content-script-context"
 import type { ContentConfig } from "@/background/api"
 import { type LoginMethod, loginMethods } from "@/lib/login-method"
@@ -146,7 +147,7 @@ export class LoginHint {
       this.config.language === config.language &&
       this.config.theme === config.theme &&
       this.config.loginHintPosition === config.loginHintPosition &&
-      JSON.stringify(this.config.loginHint) === JSON.stringify(config.loginHint)
+      dequal(this.config.loginHint, config.loginHint)
     )
       return
     this.config = config

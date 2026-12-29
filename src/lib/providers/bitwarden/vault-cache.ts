@@ -1,6 +1,8 @@
+import { diagnostics } from "@/lib/diagnostics"
 import { keepWorkerRunning } from "@/lib/worker-lifetime"
 import {
   type ArchivedItem,
+  type ListOptions,
   type TrashedItem,
   VaultError,
   type VaultGroups,
@@ -37,6 +39,9 @@ import { VaultKeys } from "./keys"
 
 /** Synced data older than this is refreshed in the background when it is used. */
 const SYNC_MAX_AGE_MS = 5 * 60_000
+const log = __KEYWARD_DEBUG__
+  ? diagnostics?.logger("worker", "bitwarden")
+  : undefined
 
 /** An unlocked account's items, decrypted as far as lists need, with the encrypted items they came from. */
 export interface Vault {
@@ -186,11 +191,17 @@ export class VaultCache {
    * Fetches the account's items; one sync runs per account at a time. It often goes on after the
    * request that started it was answered, so it keeps the worker running itself.
    */
-  sync(accountId: string, revisionDate?: number | null): Promise<void> {
+  sync(
+    accountId: string,
+    revisionDate?: number | null,
+    parentId?: number,
+  ): Promise<void> {
     let running = this.syncing.get(accountId)
+    if (__KEYWARD_DEBUG__ && running) log?.debug("sync.joined", { parentId })
     if (!running) {
+      // Joining an existing sync must not change which request started its HTTP work.
       const access = this.sessions.accessEndsOf(accountId)
-      running = keepWorkerRunning(this.fetch(accountId, revisionDate))
+      running = keepWorkerRunning(this.fetch(accountId, revisionDate, parentId))
         .catch((error: unknown) => {
           if (
             this.sessions.accessEndsOf(accountId) === access &&
@@ -226,12 +237,14 @@ export class VaultCache {
     } catch (error) {
       // A server that cannot be reached would not answer a full sync either.
       if (error instanceof NetworkError) throw error
+      if (__KEYWARD_DEBUG__) log?.warn("sync.fallback")
       // Older or custom servers may not implement /accounts/revision-date, and they answer it
       // with many different errors; fall back to full sync.
       await this.sync(accountId)
       return true
     }
     if (revisionDate !== null && revisionDate === stored.revisionDate) {
+      if (__KEYWARD_DEBUG__) log?.debug("sync.unchanged")
       await markSynced(accountId, Date.now())
       if (this.failedSyncs.delete(accountId)) this.onChanged()
       return false
@@ -247,17 +260,18 @@ export class VaultCache {
   private async fetch(
     accountId: string,
     knownRevisionDate?: number | null,
+    parentId?: number,
   ): Promise<void> {
     const accessEndsBefore = this.sessions.accessEndsOf(accountId)
     const itemChangesBefore = this.itemChangesOf(accountId)
     const account = await this.sessions.account(accountId)
     const api = apiOf(account)
     const accessToken = await this.sessions.accessToken(account)
-    const data = await api.sync(accessToken)
+    const data = await api.sync(accessToken, parentId)
     const revisionDate =
       knownRevisionDate !== undefined
         ? knownRevisionDate
-        : await api.revisionDate(accessToken).catch(() => null)
+        : await api.revisionDate(accessToken, parentId).catch(() => null)
     // An answer that arrives after a lock or sign-out is dropped. A sign-out after this check
     // still removes what is saved, since its removal is queued behind the save.
     if (this.sessions.accessEndsOf(accountId) !== accessEndsBefore)
@@ -265,8 +279,10 @@ export class VaultCache {
     // A one-item change stored during the download may be missing from it, and saving it would
     // bring the item's old version back, so the download starts over. No wait may come between
     // this check and the save joining the queue of stored-sync writes.
-    if (this.itemChangesOf(accountId) !== itemChangesBefore)
-      return this.fetch(accountId)
+    if (this.itemChangesOf(accountId) !== itemChangesBefore) {
+      if (__KEYWARD_DEBUG__) log?.info("sync.retry", { parentId })
+      return this.fetch(accountId, undefined, parentId)
+    }
     await saveSync(accountId, {
       syncedAt: Date.now(),
       revisionDate,
@@ -316,7 +332,9 @@ export class VaultCache {
 
   private refreshWhenOld(accountId: string, syncedAt: number): void {
     if (Date.now() - syncedAt > SYNC_MAX_AGE_MS)
-      void this.refreshIfChanged(accountId).catch(() => {})
+      void this.refreshIfChanged(accountId).catch(() => {
+        if (__KEYWARD_DEBUG__) log?.error("sync.failed")
+      })
   }
 
   /**
@@ -372,10 +390,18 @@ export class VaultCache {
     accountId: string,
     passive: boolean,
     matcherFor: UriMatcherFactory,
+    trace?: ListOptions["trace"],
   ): Promise<{ item: LoginItem; address: SavedAddress }[]> {
     const opened = await this.open(accountId, passive)
     opened.check()
     if ("cached" in opened) {
+      if (__KEYWARD_DEBUG__ && trace) {
+        trace.result.cacheHit = true
+        trace.result.candidates = opened.cached.items.length
+        const omitted =
+          opened.cached.ciphers.length - opened.cached.items.length
+        if (omitted > 0) trace.result.cachedUnreadable = omitted
+      }
       const findMatch = matcherFor(opened.cached.equivalentDomains)
       return opened.cached.items.flatMap((item) => {
         const address = findMatch(item.uris)
@@ -384,11 +410,19 @@ export class VaultCache {
     }
     const { stored, keys } = opened
     const findMatch = matcherFor(decryptEquivalentDomains(stored.data))
-    const matched = loginCiphers(stored.data).flatMap((cipher) => {
+    const ciphers = loginCiphers(stored.data)
+    if (__KEYWARD_DEBUG__ && trace) {
+      trace.result.cacheHit = false
+      trace.result.candidates = ciphers.length
+      trace.result.unreadable = 0
+    }
+    const matched = ciphers.flatMap((cipher) => {
       try {
         const address = findMatch(decryptLoginUris(cipher, keys))
         return address ? [{ item: decryptLogin(cipher, keys), address }] : []
       } catch {
+        if (__KEYWARD_DEBUG__ && trace)
+          trace.result.unreadable = Number(trace.result.unreadable) + 1
         return []
       }
     })

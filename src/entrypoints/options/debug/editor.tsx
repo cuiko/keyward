@@ -7,8 +7,7 @@ import {
   SendIcon,
   SquareIcon,
 } from "lucide-react"
-import { useEffect, useId, useMemo, useRef, useState } from "react"
-import { Details } from "@/components/keyward/details"
+import { useId, useLayoutEffect, useMemo, useRef } from "react"
 import { FormError } from "@/components/keyward/form-field"
 import { Button } from "@/components/ui/button"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
@@ -19,8 +18,8 @@ import { Card, Segmented } from "../parts"
 import { FieldHelp } from "./field-help"
 import { MessageFieldsEditor } from "./message-fields"
 import { labels } from "./messages"
-import { RequestParameters, WaitParameters } from "./parameters"
-import { formDefaults } from "./request"
+import { RequestParameters } from "./parameters"
+import { formFieldsOf } from "./request"
 import type { DraftEditor } from "./use-draft"
 import { canCancel, type Protocol } from "./use-protocol"
 
@@ -63,31 +62,17 @@ export function Editor({
   const { kind, draft, mode, update, issue } = editor
   const bodyId = useId()
   const errorId = useId()
-  const form = useRef<HTMLFormElement>(null)
-  const [advanced, setAdvanced] = useState(false)
-  const bodyError = editor.error?.input === "json" ? editor.error.message : null
-  useEffect(() => {
-    if (!editor.error) return
-    if (editor.error.input === "replyCmd" || editor.error.input === "timeoutMs")
-      setAdvanced(true)
-    const frame = requestAnimationFrame(() => {
-      form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [editor.error])
+  const jsonInput = useRef<HTMLTextAreaElement>(null)
+  const bodyError = editor.error?.input === "body" ? editor.error.message : null
+  useLayoutEffect(() => {
+    if (bodyError) jsonInput.current?.focus()
+  }, [bodyError])
   const { selected } = editor
   const optional = selected?.optionalField
   const defaults = useMemo(
-    () =>
-      selected
-        ? formDefaults(JSON.stringify(selected.body), selected.optionalField)
-        : [],
+    () => (selected ? formFieldsOf(selected.body, selected.optionalField) : []),
     [selected],
   )
-  const jsonBody =
-    editor.preview?.kind === "rawQuery"
-      ? editor.preview.body
-      : editor.preview?.message
   const paired = state?.phase === "paired"
   const available =
     paired || state?.phase === "unpaired" || state?.phase === "awaitingCode"
@@ -101,10 +86,18 @@ export function Editor({
   return (
     <Card className="@container min-w-0 self-start overflow-clip">
       <form
-        ref={form}
         className="flex flex-col @min-[54rem]/page:max-h-[max(14rem,calc(100svh-8rem))] [&_:is(input,textarea,button)]:scroll-mb-20"
         aria-label={text.request}
         onSubmit={(event) => event.preventDefault()}
+        onFocus={(event) => {
+          // Apply the scroll margin even when the sticky send bar covers an in-view input.
+          const field = event.target
+          if (
+            field instanceof HTMLInputElement ||
+            field instanceof HTMLTextAreaElement
+          )
+            field.scrollIntoView({ block: "nearest" })
+        }}
         onKeyDown={(event) => {
           if (
             event.key === "Enter" &&
@@ -121,16 +114,16 @@ export function Editor({
             <BracesIcon className="size-4 text-brand-ink" />
             {text.request}
           </h2>
-          <Segmented
-            label={text.transport}
-            value={kind}
-            options={[
-              ["rawQuery", text.rawQuery],
-              ["rawPlain", text.rawPlain],
-              ["rawPost", text.rawPost],
-            ]}
-            onChange={editor.changeKind}
-          />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="text-muted-foreground"
+            onClick={editor.reset}
+          >
+            <RotateCcwIcon />
+            {text.reset}
+          </Button>
         </div>
         <div className="min-h-0 @min-[54rem]/page:overflow-y-auto">
           <RequestParameters editor={editor} />
@@ -172,33 +165,11 @@ export function Editor({
                   }
                   onChange={editor.switchMode}
                 />
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  className="text-muted-foreground"
-                  aria-label={text.reset}
-                  title={text.reset}
-                  onClick={editor.reset}
-                >
-                  <RotateCcwIcon />
-                </Button>
               </div>
             </div>
             {optional &&
-              Array.isArray(draft.body) &&
-              draft.body.some(
-                (field) =>
-                  field.suggestion?.key === field.key &&
-                  field.type === "string",
-              ) && (
-                <p className="text-xs leading-5 text-muted-foreground">
-                  {kind === "rawPost" ? text.launchHint : text.omitted}
-                </p>
-              )}
-            {optional &&
               mode === "json" &&
-              (!jsonBody || !Object.hasOwn(jsonBody, optional.key)) && (
+              (!editor.body || !Object.hasOwn(editor.body, optional.key)) && (
                 <Button
                   size="xs"
                   variant="outline"
@@ -211,6 +182,7 @@ export function Editor({
               )}
             {typeof draft.body === "string" ? (
               <Textarea
+                ref={jsonInput}
                 id={bodyId}
                 spellCheck={false}
                 autoComplete="off"
@@ -218,7 +190,12 @@ export function Editor({
                 onChange={(event) => update({ body: event.target.value })}
                 aria-invalid={!!bodyError || undefined}
                 aria-describedby={bodyError ? errorId : undefined}
-                className="field-sizing-content max-h-96 min-h-[clamp(11rem,26vh,24rem)] bg-canvas px-3 py-2.5 font-mono text-[13px] leading-5 dark:bg-canvas"
+                className={cn(
+                  "field-sizing-content max-h-96 bg-canvas px-3 py-2.5 font-mono text-[13px] leading-5 dark:bg-canvas",
+                  editor.advanced
+                    ? "min-h-[clamp(8rem,18vh,20rem)]"
+                    : "min-h-[clamp(11rem,26vh,24rem)]",
+                )}
               />
             ) : (
               <MessageFieldsEditor
@@ -229,15 +206,6 @@ export function Editor({
               />
             )}
             <FormError id={errorId}>{bodyError}</FormError>
-            {kind !== "rawPost" && (
-              <Details
-                title={text.advanced}
-                open={advanced}
-                onOpenChange={setAdvanced}
-              >
-                <WaitParameters editor={editor} />
-              </Details>
-            )}
           </div>
         </div>
         <div className="sticky bottom-0 z-10 flex shrink-0 items-center justify-between gap-3 border-t bg-card px-4 py-3 @min-[54rem]/page:static">

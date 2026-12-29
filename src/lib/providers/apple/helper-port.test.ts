@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing/fake-browser"
+import { Diagnostics, diagnostics } from "@/lib/diagnostics"
 import {
   checkHelper,
   type HelperMessage,
   HelperPort,
   payloadOf,
 } from "./helper-port"
-import { Cmd } from "./protocol"
+import { HelperSession } from "./helper-session"
+import { Cmd, QueryStatus } from "./protocol"
 
 /** The fake runtime, whose lastError the browser sets while a port closes. */
 const runtime = fakeBrowser.runtime as { lastError?: { message: string } }
@@ -43,6 +45,8 @@ function fakeNativePort() {
 
 afterEach(() => {
   vi.useRealTimers()
+  diagnostics?.setRecording(false)
+  diagnostics?.clear()
   vi.restoreAllMocks()
 })
 
@@ -83,8 +87,9 @@ describe("HelperPort.request", () => {
   /** A connected port over a fake helper, with the messages sent to it. */
   function openPort() {
     const helper = fakeNativePort()
+    const onNotification = vi.fn()
     const port = new HelperPort({
-      onUnsolicited: () => {},
+      onNotification,
       onDisconnect: () => {},
     })
     port.connect()
@@ -99,12 +104,181 @@ describe("HelperPort.request", () => {
         frameId: request?.frameId,
         ...reply,
       })
-    return { helper, port, sent, answer }
+    return { helper, port, sent, answer, onNotification }
   }
 
   const listingCmd = 4
   const saveCmd = 6
   const passwordCmd = 5
+
+  it("keeps the activity log empty until the user starts recording", async () => {
+    const begin = vi.spyOn(Diagnostics.prototype, "begin")
+    const event = vi.spyOn(Diagnostics.prototype, "event")
+    const { helper, port } = openPort()
+    port.post({ cmd: Cmd.LaunchPasswordsApp })
+    const pending = port.request({ cmd: Cmd.Hello }, { timeoutMs: 1000 })
+    helper.reply({ cmd: Cmd.OneTimeCodeAvailable })
+    helper.reply({ cmd: Cmd.Hello })
+    await pending
+    if (__KEYWARD_DEBUG__) {
+      expect(begin.mock.results.map(({ value }) => value)).toStrictEqual([
+        undefined,
+        undefined,
+      ])
+      expect(event).toHaveBeenCalledOnce()
+      expect(diagnostics?.snapshot.entries).toEqual([])
+    } else {
+      expect(begin).not.toHaveBeenCalled()
+      expect(event).not.toHaveBeenCalled()
+    }
+  })
+
+  it.runIf(__KEYWARD_DEBUG__)(
+    "reports one safe activity per request, post and known notification in debug builds",
+    async () => {
+      const { helper, port, sent, answer } = openPort()
+      const message = { cmd: 42, payload: "fixture-only", url: "example.test" }
+      diagnostics?.setRecording(true)
+      const begin = vi.spyOn(Diagnostics.prototype, "begin")
+      const event = vi.spyOn(Diagnostics.prototype, "event")
+      const stats = { action: 5, frames: 2 }
+      const pending = port.request(message, {
+        timeoutMs: 1000,
+        replyCmd: 7,
+        tagged: true,
+        parentId: 23,
+        stats,
+      })
+      const request = sent()[0]
+      expect(request).not.toHaveProperty("stats")
+      expect(request).not.toHaveProperty("parentId")
+      helper.reply({ cmd: Cmd.OneTimeCodeAvailable, payload: "fixture" })
+      helper.reply({ cmd: 41, payload: "ignored" })
+      expect(diagnostics?.snapshot.entries.map(({ status }) => status)).toEqual(
+        ["event", "pending"],
+      )
+      answer(request, { cmd: 7, payload: "reply" })
+      await pending
+      port.post({ cmd: Cmd.LaunchPasswordsApp, searchQueryURL: "example.test" })
+      expect(begin.mock.calls).toStrictEqual([
+        [
+          {
+            channel: "apple",
+            source: "background",
+            operation: "Custom",
+            cmd: 42,
+            replyCmd: 7,
+            parentId: 23,
+            params: {
+              ...stats,
+              tagged: true,
+              newestOnly: false,
+              hasTimeout: true,
+              timeoutMs: 1000,
+            },
+          },
+        ],
+        [
+          {
+            channel: "apple",
+            source: "background",
+            operation: "LaunchPasswordsApp",
+            cmd: Cmd.LaunchPasswordsApp,
+          },
+        ],
+      ])
+      expect(event).toHaveBeenCalledExactlyOnceWith({
+        channel: "apple",
+        source: "helper",
+        operation: "OneTimeCodeAvailable",
+        cmd: Cmd.OneTimeCodeAvailable,
+      })
+      expect(diagnostics?.snapshot.entries.map(({ status }) => status)).toEqual(
+        ["ok", "event", "ok"],
+      )
+    },
+  )
+
+  it.runIf(__KEYWARD_DEBUG__)(
+    "records terminal reasons once without passing exception text to diagnostics",
+    async () => {
+      diagnostics?.setRecording(true)
+      vi.useFakeTimers()
+      const { helper, port } = openPort()
+      const message = { cmd: Cmd.Hello }
+      const options = { timeoutMs: 1000, newestOnly: true }
+      const first = port.request(message, options)
+      const controller = new AbortController()
+      const second = port.request(message, {
+        ...options,
+        signal: controller.signal,
+      })
+      await expect(first).rejects.toThrow("Replaced")
+      controller.abort(new Error("fixture-only"))
+      await expect(second).rejects.toThrow("fixture-only")
+      const timedOut = expect(port.request(message, options)).rejects.toThrow()
+      await vi.advanceTimersByTimeAsync(1000)
+      await timedOut
+      const waiting = port.request(message, options)
+      helper.close("fixture-only")
+      await expect(waiting).rejects.toThrow("fixture-only")
+      const entries = diagnostics?.snapshot.entries
+      expect(entries).toMatchObject([
+        { status: "error", error: "disconnected" },
+        { status: "error", error: "timeout" },
+        { status: "cancelled", error: "cancelled" },
+        { status: "cancelled", error: "superseded" },
+      ])
+      expect(JSON.stringify(entries)).not.toContain("fixture-only")
+    },
+  )
+
+  it("keeps pushes separate from replies even when the requested command matches", async () => {
+    const { helper, port, onNotification } = openPort()
+    const controller = new AbortController()
+    const pending = port.request(
+      { cmd: 40 },
+      {
+        timeoutMs: 1000,
+        tagged: true,
+        signal: controller.signal,
+        replyCmd: Cmd.OneTimeCodeAvailable,
+      },
+    )
+    helper.reply({ cmd: Cmd.OneTimeCodeAvailable, payload: "fixture-only" })
+    helper.reply({ cmd: Cmd.ReloginNeeded })
+    helper.reply({ cmd: Cmd.PasswordsDisabled })
+    helper.reply({ cmd: 41 })
+    expect(onNotification.mock.calls).toEqual([[15], [10], [9]])
+    controller.abort(new Error("cancelled"))
+    await expect(pending).rejects.toThrow("cancelled")
+  })
+
+  it("prefers a matching tagged wait over an earlier untagged one", async () => {
+    const { port, sent, answer, helper } = openPort()
+    const untagged = port.request({ cmd: Cmd.Hello }, { timeoutMs: 1000 })
+    const tagged = port.request(
+      { cmd: Cmd.Hello },
+      { timeoutMs: 1000, tagged: true },
+    )
+    answer(sent()[1], { cmd: Cmd.Hello, result: "tagged" })
+    helper.reply({ cmd: Cmd.Hello, result: "untagged" })
+    await expect(tagged).resolves.toMatchObject({ result: "tagged" })
+    await expect(untagged).resolves.toMatchObject({ result: "untagged" })
+  })
+
+  it("ignores late messages from a previous connection", async () => {
+    const { helper: previous, port, onNotification } = openPort()
+    port.disconnect()
+    const current = fakeNativePort()
+    port.connect()
+    const waiting = port.request({ cmd: Cmd.Hello }, { timeoutMs: 1000 })
+    previous.reply({ cmd: Cmd.Hello, result: "old" })
+    previous.reply({ cmd: Cmd.ReloginNeeded })
+    current.reply({ cmd: Cmd.Hello, result: "current" })
+    await expect(waiting).resolves.toMatchObject({ result: "current" })
+    expect(onNotification).not.toHaveBeenCalled()
+  })
 
   it("drops a reply that comes after its request gave up, so it cannot answer the next one", async () => {
     vi.useFakeTimers()
@@ -142,6 +316,27 @@ describe("HelperPort.request", () => {
     await expect(listing).resolves.toMatchObject({ answers: "listing" })
     await expect(save).resolves.toMatchObject({ answers: "save" })
   })
+
+  it.runIf(__KEYWARD_DEBUG__)(
+    "reports unlimited waits without inventing a timeout or parent",
+    async () => {
+      const { port, sent, answer } = openPort()
+      diagnostics?.setRecording(true)
+      const waiting = port.request(
+        { cmd: passwordCmd },
+        { timeoutMs: null, newestOnly: true },
+      )
+      answer(sent()[0], { cmd: passwordCmd })
+      await waiting
+      const entry = diagnostics?.snapshot.entries[0]
+      expect(entry?.params).toStrictEqual({
+        tagged: false,
+        newestOnly: true,
+        hasTimeout: false,
+      })
+      expect(entry).not.toHaveProperty("parentId")
+    },
+  )
 
   it("lets a newer read replace one still waiting, and drops the late answer to the old one", async () => {
     const { port, sent, answer } = openPort()
@@ -210,6 +405,172 @@ describe("HelperPort.request", () => {
     )
     helper.reply({ cmd: listingCmd, answers: "listing" })
     await expect(listing).resolves.toMatchObject({ answers: "listing" })
+  })
+})
+
+describe.runIf(__KEYWARD_DEBUG__)("encrypted command activity", () => {
+  async function recording(open: () => Promise<Record<string, unknown>>) {
+    const native = fakeNativePort()
+    const helper = new HelperSession()
+    const connecting = helper.setEnabled(true)
+    native.reply({ cmd: Cmd.Hello, capabilities: {} })
+    await connecting
+    Object.assign(helper, {
+      session: { seal: async () => "private-sealed-body", open },
+    })
+    native.port.postMessage.mockClear()
+    native.port.postMessage.mockImplementation((message: HelperMessage) => {
+      native.reply({
+        cmd: message.cmd,
+        frameId: message.frameId,
+        payload: { SMSG: "private-sealed-reply" },
+      })
+    })
+    diagnostics?.setRecording(true)
+    return { helper, sent: native.port.postMessage }
+  }
+
+  it("waits for each decoded response, including listings resolved out of order, without changing native messages", async () => {
+    const pending = Promise.withResolvers<Record<string, unknown>>()
+    const decoding = Promise.withResolvers<void>()
+    const open = vi
+      .fn(
+        async (): Promise<Record<string, unknown>> => ({
+          STATUS: QueryStatus.NoResults,
+          Entries: [{ USR: "private-stale" }],
+        }),
+      )
+      .mockImplementationOnce(() => {
+        decoding.resolve()
+        return pending.promise
+      })
+    const { helper, sent } = await recording(open)
+    const cmd = Cmd.GetLoginNamesForUrl
+    const options = { timeoutMs: 7000, parentId: 81 }
+    const first = helper.query(
+      { cmd, url: "127.0.0.1" },
+      { ACT: 5, URL: "private-inner.test", USR: "private-user" },
+      options,
+    )
+    await decoding.promise
+    expect(diagnostics?.snapshot.entries).toMatchObject([
+      { status: "pending", parentId: 81, params: { url: "127.0.0.1" } },
+    ])
+    const next = await helper.query(
+      { cmd, url: "next.example.test" },
+      { ACT: 5 },
+      { ...options, parentId: 82 },
+    )
+    expect(next.STATUS).toBe(QueryStatus.NoResults)
+    expect(diagnostics?.snapshot.entries).toMatchObject([
+      {
+        status: "ok",
+        parentId: 82,
+        params: { url: "next.example.test" },
+        result: { queryStatus: 3, entries: 0 },
+      },
+      { status: "pending", parentId: 81 },
+    ])
+    const reply = {
+      STATUS: 0,
+      Entry_3: { USR: "private-user", PWD: "private-password" },
+      Entry_5: null,
+      Entry_8: { USR: "private-other" },
+    }
+    pending.resolve(reply)
+    await expect(first).resolves.toBe(reply)
+    const entries = diagnostics?.snapshot.entries
+    expect(entries).toHaveLength(2)
+    expect(entries?.[1]?.result).toStrictEqual({ queryStatus: 0, entries: 2 })
+    expect(JSON.stringify(entries)).not.toContain("private-")
+    expect(sent.mock.calls[0]?.[0]).toStrictEqual({
+      cmd,
+      url: "127.0.0.1",
+      tabId: 0,
+      frameId: expect.any(Number),
+      payload: JSON.stringify({
+        QID: "CmdGetLoginNames4URL",
+        SMSG: "private-sealed-body",
+      }),
+    })
+    expect(options).toStrictEqual({ timeoutMs: 7000, parentId: 81 })
+  })
+
+  it.each([
+    { STATUS: QueryStatus.InvalidSession, error: "locked", code: "locked" },
+    { STATUS: 31, error: "apple.query", code: "apple.query" },
+    {
+      STATUS: "private-invalid",
+      error: "invalidResponse",
+      code: "apple.query",
+    },
+  ])(
+    "marks a failed query once for status $STATUS",
+    async ({ STATUS, error, code }) => {
+      const { helper } = await recording(async () => ({
+        STATUS,
+        Entries: [{ USR: "private-user" }],
+      }))
+      await expect(
+        helper.query(
+          {
+            cmd: Cmd.GetLoginNamesForUrl,
+            url: "https://private-site.test/path",
+          },
+          { URL: "private-site.test" },
+          { timeoutMs: 3000 },
+        ),
+      ).rejects.toMatchObject({ code })
+      const rows = diagnostics?.snapshot.entries
+      expect(rows).toMatchObject([{ status: "error", error }])
+      expect(rows?.[0]?.params).not.toHaveProperty("url")
+      if (typeof STATUS === "number")
+        expect(rows?.[0]?.result).toStrictEqual({ queryStatus: STATUS })
+      else expect(rows?.[0]).not.toHaveProperty("result")
+      expect(JSON.stringify(rows)).not.toContain("private-")
+    },
+  )
+
+  it("records an unreadable reply as an error without copying its text or changing the session outcome", async () => {
+    const { helper } = await recording(async () => {
+      throw new Error("private-failure")
+    })
+    await expect(
+      helper.query(
+        { cmd: Cmd.GetPasswordForLoginName, url: "private-site.test" },
+        { USR: "private-user" },
+        { timeoutMs: null },
+      ),
+    ).rejects.toMatchObject({ code: "locked" })
+    expect(helper.getState().phase).toBe("unpaired")
+    expect(diagnostics?.snapshot.entries).toMatchObject([
+      { status: "error", error: "invalidResponse" },
+    ])
+    expect(JSON.stringify(diagnostics?.snapshot)).not.toContain("private-")
+  })
+
+  it("records only the numeric status for other commands and preserves raw exchange behavior", async () => {
+    const response = {
+      STATUS: 31,
+      Entries: [{ PWD: "private-password", code: "private-code" }],
+    }
+    const { helper } = await recording(async () => response)
+    await expect(
+      helper.exchange(
+        {
+          cmd: Cmd.GetPasswordForLoginName,
+          qid: "private-qid",
+          url: "private-site.test",
+        },
+        { USR: "private-user" },
+        { timeoutMs: 1000 },
+      ),
+    ).resolves.toBe(response)
+    const [row] = diagnostics?.snapshot.entries ?? []
+    expect(row).toMatchObject({ status: "error", error: "apple.query" })
+    expect(row?.params).not.toHaveProperty("url")
+    expect(row?.result).toStrictEqual({ queryStatus: 31 })
+    expect(JSON.stringify(row)).not.toContain("private-")
   })
 })
 

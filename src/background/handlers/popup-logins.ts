@@ -147,16 +147,11 @@ export function popupLoginHandlers(providers: Providers) {
         )
         const siteUrl = requireSiteUrl(details.uris)
         const newUsername = optionalText(username, "username")?.trim()
-        const updatedId = await vault.provider.update(
-          vault.vaultId,
-          checkedId,
-          {
-            url: siteUrl,
-            username: newUsername || details.username,
-            password: checkedPassword,
-          },
-        )
-        return { loginId: updatedId }
+        return vault.provider.update(vault.vaultId, checkedId, {
+          url: siteUrl,
+          username: newUsername || details.username,
+          password: checkedPassword,
+        })
       },
     },
     "popup.setUpLoginCode": {
@@ -229,11 +224,17 @@ export function popupLoginHandlers(providers: Providers) {
           checkedTargetId,
           null,
         )
-        await target.provider.update(target.vaultId, checkedTargetId, {
-          url: firstSiteUrl(targetDetails.uris) ?? null,
-          username: targetDetails.username || credential.username,
-          password: credential.password,
-        })
+        const update = await target.provider.update(
+          target.vaultId,
+          checkedTargetId,
+          {
+            url: firstSiteUrl(targetDetails.uris) ?? null,
+            username: targetDetails.username || credential.username,
+            password: credential.password,
+          },
+        )
+        if (!update.confirmed)
+          throw new VaultError("Update unconfirmed", "apple.saveUnconfirmed")
         return null
       },
     },

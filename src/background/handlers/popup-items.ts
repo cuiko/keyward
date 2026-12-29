@@ -107,11 +107,13 @@ export function popupItemHandlers(
     },
     "popup.search": {
       allow: popupOnly,
-      handle: ({ query, scope }) =>
-        providers.search(
-          requireText(query, "query", MAX_SEARCH_LENGTH),
-          optionalText(scope, "scope"),
-        ),
+      handle: ({ query, scope }, sender) => {
+        const text = requireText(query, "query", MAX_SEARCH_LENGTH)
+        const selected = optionalText(scope, "scope")
+        return __KEYWARD_DEBUG__ && sender.activityId !== undefined
+          ? providers.search(text, selected, sender.activityId)
+          : providers.search(text, selected)
+      },
     },
     "popup.clearClipboard": {
       allow: popupOnly,
@@ -151,8 +153,10 @@ export function popupItemHandlers(
     },
     "popup.syncAll": {
       allow: popupOnly,
-      handle: async () => {
-        await providers.syncAll()
+      handle: async (_request, sender) => {
+        await providers.syncAll(
+          __KEYWARD_DEBUG__ ? sender.activityId : undefined,
+        )
         return null
       },
     },

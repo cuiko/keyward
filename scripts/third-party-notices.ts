@@ -1,5 +1,6 @@
 import { readdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
+import type { BuildOutput } from "wxt"
 
 /** The folder of the output where each Vite build that WXT runs lists the packages it bundles. */
 export const LICENSE_LISTS = ".licenses"
@@ -18,12 +19,14 @@ interface License {
  */
 async function stylesheetLicenses(): Promise<License[]> {
   const stylesheet = await readFile("src/assets/tailwind.css", "utf8")
-  // The package name at the start of each import that is not a relative path.
+  // Vite omits CSS imports and font files referenced directly by @font-face.
   const names = [
-    ...stylesheet.matchAll(/@import "((?:@[^/"]+\/)?[^./"][^/"]*)/g),
+    ...stylesheet.matchAll(
+      /(?:@import |url\()"((?:@[\w.-]+\/)?[\w-][\w.-]*)(?=\/|")/g,
+    ),
   ].flatMap(([, name]) => name ?? [])
   return Promise.all(
-    names.map(async (name) => {
+    [...new Set(names)].map(async (name) => {
       const dir = path.join("node_modules", name)
       const { version, license } = JSON.parse(
         await readFile(path.join(dir, "package.json"), "utf8"),
@@ -41,15 +44,21 @@ async function stylesheetLicenses(): Promise<License[]> {
  * Joins the builds' license lists in `outDir` into THIRD_PARTY_NOTICES.md, with what reaches the
  * build otherwise, and removes the lists.
  */
-export async function writeNotices(outDir: string): Promise<void> {
-  const listsDir = path.join(outDir, LICENSE_LISTS)
-  const lists = await Promise.all(
-    (await readdir(listsDir)).map(
-      async (file): Promise<License[]> =>
-        JSON.parse(await readFile(path.join(listsDir, file), "utf8")),
+export async function writeNotices(
+  outDir: string,
+  output: Readonly<BuildOutput>,
+): Promise<void> {
+  const licenseFiles = output.steps.flatMap((step) =>
+    step.chunks.filter((chunk) =>
+      chunk.fileName.startsWith(`${LICENSE_LISTS}/`),
     ),
   )
-  await rm(listsDir, { recursive: true })
+  const lists = await Promise.all(
+    licenseFiles.map(
+      async (file): Promise<License[]> =>
+        JSON.parse(await readFile(path.join(outDir, file.fileName), "utf8")),
+    ),
+  )
   const licenses = new Map<string, License>()
   for (const license of [...lists.flat(), ...(await stylesheetLicenses())])
     licenses.set(`${license.name}@${license.version}`, license)
@@ -72,8 +81,10 @@ export async function writeNotices(outDir: string): Promise<void> {
     `## password-manager-resources (MIT)\n\nSite rules from https://github.com/apple/password-manager-resources\n\n${appleLicense.trim()}`,
     "## EFF large wordlist\n\nThe passphrase words come from the Electronic Frontier Foundation's large wordlist: https://www.eff.org/dice",
   ]
-  await writeFile(
-    path.join(outDir, "THIRD_PARTY_NOTICES.md"),
-    `${notices.join("\n\n")}\n`,
-  )
+  const fileName = "THIRD_PARTY_NOTICES.md"
+  await writeFile(path.join(outDir, fileName), `${notices.join("\n\n")}\n`)
+  await rm(path.join(outDir, LICENSE_LISTS), { recursive: true })
+  for (const step of output.steps)
+    step.chunks = step.chunks.filter((chunk) => !licenseFiles.includes(chunk))
+  output.publicAssets.push({ type: "asset", fileName })
 }

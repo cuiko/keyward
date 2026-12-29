@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { labels } from "./messages"
+import { Notifications } from "./notifications"
 import type { Protocol } from "./use-protocol"
 
 function PairingCode({ pending, run }: Pick<Protocol, "pending" | "run">) {
@@ -124,6 +125,7 @@ export function Connection({ state, pending, run, entries }: Protocol) {
             {text.lock}
           </Button>
         )}
+        <Notifications />
         <Button
           aria-label={text.refresh}
           title={text.refresh}

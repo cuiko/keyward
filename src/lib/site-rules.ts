@@ -4,7 +4,7 @@ import {
   keptPasswordOptions,
   usableSymbols,
 } from "./generator"
-import { isRecord } from "./guards"
+import { isBoolean, isRecord } from "./guards"
 import { VaultError } from "./providers/types"
 import {
   isMatchType,
@@ -458,10 +458,6 @@ export function withRuleSites(
     .filter((site) => !sites.some((entry) => entry.site === site))
     .map((site) => ({ site, rules: [ruleId], behavior: {} }))
   return [...updated, ...added]
-}
-
-function isBoolean(value: unknown): value is boolean {
-  return typeof value === "boolean"
 }
 
 export function isVaultIds(value: unknown): value is string[] {

@@ -1,18 +1,19 @@
+import { dequal } from "dequal/lite"
 import {
   type ContentConfig,
-  type ContentMessage,
+  type ContentHandlers,
   callBackground,
-  type FieldInfo,
+  handleContentMessage,
   isContentMessage,
 } from "@/background/api"
 import { watchCodeImages } from "@/content/code-scan"
-import { ContentConfiguration, isSameConfig } from "@/content/content-config"
+import { ContentConfiguration } from "@/content/content-config"
 import { deepActiveElement, eventOrigin } from "@/content/deep-dom"
 import {
   listenToExtension,
   notifyBackground,
 } from "@/content/extension-messages"
-import { FieldActions } from "@/content/field-actions"
+import { type FieldAction, FieldActions } from "@/content/field-actions"
 import { allFoundFields } from "@/content/field-finder"
 import { loadFieldRoles } from "@/content/field-roles"
 import { FieldTracker } from "@/content/field-tracker"
@@ -26,7 +27,6 @@ import { PageEvents } from "@/content/page-events"
 import { PasskeySteering } from "@/content/passkey-steering"
 import { setFieldFixesDisabled } from "@/content/site-fixes"
 import { watchForSignIn, watchSubmissions } from "@/content/submit"
-import type { FieldRules } from "@/lib/password-rules"
 import { isDarkTheme } from "@/lib/theme"
 
 export default defineContentScript({
@@ -140,7 +140,7 @@ export default defineContentScript({
       config: ContentConfig,
       previous: ContentConfig,
     ): void {
-      if (isSameConfig(config, previous)) {
+      if (dequal(config, previous)) {
         fields.recheckCodes()
         return
       }
@@ -157,6 +157,83 @@ export default defineContentScript({
       }
     }
 
+    function fieldAction<M extends FieldAction>(message: M) {
+      return configuration.current.active && fieldActions.handle(message)
+    }
+
+    const handlers: ContentHandlers = {
+      "config.changed"() {
+        void configuration.load()
+      },
+      fill(message) {
+        expectSubmission()
+        return (
+          configuration.current.active &&
+          message.origin === location.origin &&
+          fieldActions.reportFill(fills.fill(message))
+        )
+      },
+      fillsPassword: () => fills.fillsPassword(),
+      fillCode(message) {
+        if (configuration.current.active && fills.fillCode(message) === false)
+          fieldActions.reportFill(false)
+      },
+      fillRegistrationField: (message) =>
+        configuration.current.active && fills.fillRegistrationField(message),
+      fillNew: (message) =>
+        configuration.current.active &&
+        message.origin === location.origin &&
+        fieldActions.reportFill(fills.fillNew(message)),
+      newPasswordRules: () => fills.newPasswordRules(),
+      inspectField: fieldAction,
+      fieldRoleSaved: fieldAction,
+      setFieldRole: fieldAction,
+      cycleHint: fieldAction,
+      fillField: fieldAction,
+      elementIdentifier: () =>
+        elementIdentifierOf(lastContextTarget ?? deepActiveElement()),
+      usePasskey() {
+        hint?.choose("passkey")
+        passkeys.use()
+      },
+      resolvePasskey(message) {
+        hint?.choose("passkey")
+        passkeys.resolveConditional(message.credential)
+      },
+      "menu.resize"(message) {
+        if (menu.matches(message.token)) menu.resize(message.height)
+      },
+      "menu.close"(message) {
+        if (menu.matches(message.token)) menu.close(message.focusField)
+      },
+      "menu.focusField"(message) {
+        if (menu.matches(message.token)) menu.focusField()
+      },
+      "prompt.show"(message) {
+        savePrompt?.show(message.token)
+      },
+      "prompt.resize"(message) {
+        savePrompt?.resize(message.height)
+      },
+      "prompt.close"() {
+        savePrompt?.close()
+      },
+      "prompt.focus"() {
+        savePrompt?.focus()
+      },
+      fieldInfo() {
+        const focused = deepActiveElement()
+        const password = fields.login.length > 0 ? fills.passwordToFill() : null
+        return {
+          hasField: fields.login.length > 0,
+          fillsPassword: password !== null,
+          asksForPassword: password?.value === "",
+          focused:
+            focused instanceof HTMLInputElement && fields.isLogin(focused),
+        }
+      },
+    }
+
     listenToExtension(
       ctx,
       browser.runtime.onMessage,
@@ -171,101 +248,10 @@ export default defineContentScript({
           !isContentMessage(message)
         )
           return false
-        sendResponse(handle(message) ?? null)
+        sendResponse(handleContentMessage(handlers, message))
         return false
       },
     )
-
-    function handle(
-      message: ContentMessage,
-    ):
-      | FieldInfo
-      | FieldRules
-      | ReturnType<FieldActions["handle"]>
-      | string
-      | boolean
-      | null
-      | undefined {
-      switch (message.type) {
-        case "config.changed":
-          void configuration.load()
-          return
-        case "fill":
-          expectSubmission()
-          return (
-            configuration.current.active &&
-            message.origin === location.origin &&
-            fieldActions.reportFill(fills.fill(message))
-          )
-        case "fillsPassword":
-          return fills.fillsPassword()
-        case "fillCode":
-          if (configuration.current.active && fills.fillCode(message) === false)
-            fieldActions.reportFill(false)
-          return
-        case "fillRegistrationField":
-          return (
-            configuration.current.active && fills.fillRegistrationField(message)
-          )
-        case "fillNew":
-          return (
-            configuration.current.active &&
-            message.origin === location.origin &&
-            fieldActions.reportFill(fills.fillNew(message))
-          )
-        case "newPasswordRules":
-          return fills.newPasswordRules()
-        case "inspectField":
-        case "fieldRoleSaved":
-        case "setFieldRole":
-        case "cycleHint":
-        case "fillField":
-          return configuration.current.active && fieldActions.handle(message)
-        case "elementIdentifier":
-          return elementIdentifierOf(lastContextTarget ?? deepActiveElement())
-        case "usePasskey":
-          hint?.choose("passkey")
-          passkeys.use()
-          return
-        case "resolvePasskey":
-          hint?.choose("passkey")
-          passkeys.resolveConditional(message.credential)
-          return
-        case "menu.resize":
-          if (menu.matches(message.token)) menu.resize(message.height)
-          return
-        case "menu.close":
-          if (menu.matches(message.token)) menu.close(message.focusField)
-          return
-        case "menu.focusField":
-          if (menu.matches(message.token)) menu.focusField()
-          return
-        case "prompt.show":
-          savePrompt?.show(message.token)
-          return
-        case "prompt.resize":
-          savePrompt?.resize(message.height)
-          return
-        case "prompt.close":
-          savePrompt?.close()
-          return
-        case "prompt.focus":
-          savePrompt?.focus()
-          return
-        case "fieldInfo": {
-          const focused = deepActiveElement()
-          const password =
-            fields.login.length > 0 ? fills.passwordToFill() : null
-          return {
-            hasField: fields.login.length > 0,
-            fillsPassword: password !== null,
-            asksForPassword: password?.value === "",
-            focused:
-              focused instanceof HTMLInputElement && fields.isLogin(focused),
-          }
-        }
-      }
-    }
 
     const expectSubmission = watchForSignIn(
       events,

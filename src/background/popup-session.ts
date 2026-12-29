@@ -8,6 +8,27 @@ import {
 
 const EXPIRY = "popup.expireView"
 
+/** A close can interrupt the popup's own save. Do not touch a later search or extend the cache lifetime. */
+export function clearPopupSearch(searchId: string): Promise<void> {
+  return withViewCache(async () => {
+    const cache = (await browser.storage.session.get(VIEW_CACHE_KEY))[
+      VIEW_CACHE_KEY
+    ]
+    if (
+      !isRecord(cache) ||
+      !isRecord(cache.view) ||
+      cache.view.name !== "main" ||
+      cache.searchId !== searchId ||
+      typeof cache.savedAt !== "number" ||
+      Date.now() - cache.savedAt >= VIEW_CACHE_TTL_MS
+    )
+      return
+    cache.query = ""
+    delete cache.searchId
+    await browser.storage.session.set({ [VIEW_CACHE_KEY]: cache })
+  })
+}
+
 /** A new draft may have been entered before the list of eligible vaults arrived. */
 function belongsToVault(
   cache: Record<string, unknown>,

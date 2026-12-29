@@ -25,6 +25,8 @@ type SharedLogins =
 const SHARED_LOGINS: readonly SharedLogins[] = appleSharedLogins
 
 interface MatchOptions {
+  /** Observe a rejected Host rule without exposing the stored address. */
+  onPortMismatch?: () => void
   defaultMatch: MatchType
   equivalentDomains: string[][]
 }
@@ -188,6 +190,13 @@ export function uriMatches(
     }
     case MatchType.Host: {
       const url = parseUrl(withScheme(saved, "http"))
+      if (
+        __KEYWARD_DEBUG__ &&
+        options.onPortMismatch &&
+        url?.hostname === page.hostname &&
+        url.port !== page.port
+      )
+        options.onPortMismatch()
       return !!url && url.host.toLowerCase() === page.host.toLowerCase()
     }
     case MatchType.StartsWith:

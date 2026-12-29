@@ -1,6 +1,6 @@
 import { hostOfSavedUri, isWebUrl, parseUrl, withScheme } from "@/lib/site"
 import { VaultError } from "../types"
-import { entriesOf } from "./protocol"
+import { entriesOf } from "./protocol-replies"
 
 /** A listed login. */
 export interface Entry {
@@ -127,13 +127,28 @@ export function storedHostOf(host: string): string {
   return host.toLowerCase().replace(/^www\./, "")
 }
 
-/**
- * What a reply to a password read says about one login: its password, `null` when the helper has
- * none for it, as for a login with only a passkey, or `undefined` without a unique match.
- * The requested site is the saved login's own host, not the page that offered it. Other
- * logins on related hosts can share the same (often empty) username, and one listed under another
- * site can be saved for this one too, so a login listed under the site comes first.
- */
+/** A login listed under the requested host takes precedence over one shared with it. */
+function matchingLogins(
+  entries: readonly Record<string, unknown>[],
+  username: string,
+  host: string,
+) {
+  const primary = []
+  const shared = []
+  for (const entry of entries) {
+    if ((entry.USR ?? "") !== username) continue
+    const sites: unknown[] =
+      Array.isArray(entry.sites) && entry.sites.length
+        ? entry.sites
+        : [entry.URL]
+    const index = sites.findIndex((site) => passwordHost(site) === host)
+    if (index === 0) primary.push(entry)
+    if (index > 0) shared.push(entry)
+  }
+  return primary.length ? primary : shared
+}
+
+/** A unique password, null if none was returned, or undefined for a mismatched or ambiguous reply. */
 export function passwordIn(
   reply: Record<string, unknown>,
   username: string,
@@ -141,23 +156,14 @@ export function passwordIn(
 ): string | null | undefined {
   const entries = entriesOf(reply)
   if (!entries.length) return null
-  const host = site.toLowerCase()
-  const saved = entries
-    .filter((entry) => (entry.USR ?? "") === username)
-    .map((entry) => {
-      const sites: unknown[] =
-        Array.isArray(entry.sites) && entry.sites.length
-          ? entry.sites
-          : [entry.URL]
-      return { hosts: sites.map(passwordHost), password: textOf(entry.PWD) }
-    })
-    .filter(({ hosts }) => hosts.includes(host))
-  if (!saved.length) return undefined
-  const listedUnderSite = saved.filter(({ hosts }) => hosts[0] === host)
-  const candidates = listedUnderSite.length ? listedUnderSite : saved
-  const passwords = new Set(
-    candidates.flatMap(({ password }) => password || []),
-  )
-  const [known = null, ...others] = passwords
-  return others.length ? undefined : known
+  const candidates = matchingLogins(entries, username, site.toLowerCase())
+  if (!candidates.length) return undefined
+  let password: string | null = null
+  // A password read may literally contain the listing placeholder "Not Included".
+  for (const { PWD } of candidates) {
+    if (typeof PWD !== "string" || !PWD) continue
+    if (password !== null && password !== PWD) return undefined
+    password = PWD
+  }
+  return password
 }

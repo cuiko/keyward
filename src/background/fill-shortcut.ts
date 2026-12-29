@@ -1,7 +1,6 @@
 import { storage } from "wxt/utils/storage"
 import { serialQueue } from "@/lib/serial-queue"
 import { siteDomainOf } from "@/lib/site"
-import type { FieldInfo } from "./api"
 import { fillLogin } from "./autofill"
 import { likeliestFirst } from "./likeliest-login"
 import { activeTab, frameDocument, sendToDocument, sendToFrame } from "./page"
@@ -84,7 +83,7 @@ async function targetFrame(tabId: number) {
   const frames = (await browser.webNavigation.getAllFrames({ tabId })) ?? []
   const infos = await Promise.all(
     frames.map((frame) =>
-      sendToFrame<FieldInfo>(tabId, frame.frameId, { type: "fieldInfo" }).then(
+      sendToFrame(tabId, frame.frameId, { type: "fieldInfo" }).then(
         (info) =>
           info?.hasField
             ? {

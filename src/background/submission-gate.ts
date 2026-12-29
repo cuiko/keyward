@@ -72,9 +72,7 @@ async function signInFields(
   const isSignInPage =
     page?.origin === signInPage.origin && page.pathname === signInPage.pathname
   if (!isSignInPage) return null
-  return sendToFrame<FieldInfo | null>(tabId, 0, { type: "fieldInfo" }).catch(
-    () => null,
-  )
+  return sendToFrame(tabId, 0, { type: "fieldInfo" }).catch(() => null)
 }
 
 /**

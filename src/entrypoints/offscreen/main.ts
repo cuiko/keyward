@@ -1,4 +1,4 @@
-import { isClipboardWrite } from "@/lib/clipboard-message"
+import { clipboardMessage } from "@/lib/clipboard-message"
 
 /**
  * Writes the clipboard for the background, which has no document of its own. A copy event lets
@@ -19,9 +19,9 @@ function copy(text: string): boolean {
 
 browser.runtime.onMessage.addListener(
   (message: unknown, sender, sendResponse) => {
-    if (sender.id !== browser.runtime.id || !isClipboardWrite(message))
+    if (sender.id !== browser.runtime.id || !clipboardMessage.isWrite(message))
       return false
-    sendResponse({ ok: copy(message.text) })
+    sendResponse(clipboardMessage.reply(copy(message.text)))
     return false
   },
 )

@@ -1,3 +1,4 @@
+import { diagnostics } from "@/lib/diagnostics"
 import { loginTools, toolKey } from "@/lib/login-tools"
 import type {
   PasskeyCreateRequest,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/providers/types"
 import { getSettings, siteSettingsFor } from "@/lib/settings"
 import type { VaultView } from "./api"
+import { MatchTrace, SearchTrace } from "./match-trace"
 import { withSitePins } from "./site-pins"
 
 /**
@@ -36,12 +38,12 @@ export function vaultsAllowed(
 async function siteVaults(
   vaults: VaultInfo[],
   page: URL,
+  trace?: MatchTrace,
 ): Promise<VaultInfo[]> {
-  const { vaults: allowed } = siteSettingsFor(
-    await getSettings(),
-    page.hostname,
-  )
-  return vaultsAllowed(vaults, allowed)
+  const settings = siteSettingsFor(await getSettings(), page.hostname)
+  const selected = vaultsAllowed(vaults, settings.vaults)
+  if (__KEYWARD_DEBUG__) trace?.selection(settings, vaults.length, selected)
+  return selected
 }
 
 /** A vault whose listing failed: locked when it was locked meanwhile, else shown with the error. */
@@ -79,8 +81,8 @@ export class Providers {
   }
 
   /** Vaults a page may use, after the vaults its site rules name. */
-  async vaultsForPage(page: URL): Promise<VaultInfo[]> {
-    return siteVaults(await this.vaults(), page)
+  async vaultsForPage(page: URL, trace?: MatchTrace): Promise<VaultInfo[]> {
+    return siteVaults(await this.vaults(), page, trace)
   }
 
   async vault(vaultId: string): Promise<VaultInfo> {
@@ -95,15 +97,34 @@ export class Providers {
   async loginsForPage(
     page: URL | null,
     options?: ListOptions,
+    parentId?: number,
   ): Promise<VaultView[]> {
-    const views = await this.listForPage(page, (provider, vaultId, url) =>
-      provider.logins(vaultId, url, options),
-    )
-    if (!page) return views
-    return withSitePins(
-      await Promise.all(views.map((view) => this.withLockedLogins(view, page))),
-      page.hostname,
-    )
+    const trace =
+      __KEYWARD_DEBUG__ && page && diagnostics?.enabled
+        ? new MatchTrace(diagnostics, page, options, parentId)
+        : undefined
+    try {
+      const views = await this.listForPage(
+        page,
+        (provider, vaultId, url) =>
+          __KEYWARD_DEBUG__ && trace
+            ? trace.lookup(provider, vaultId, url, options)
+            : provider.logins(vaultId, url, options),
+        trace,
+      )
+      if (!page) return views
+      const matched = await withSitePins(
+        await Promise.all(
+          views.map((view) => this.withLockedLogins(view, page)),
+        ),
+        page.hostname,
+      )
+      if (__KEYWARD_DEBUG__) trace?.finish(matched)
+      return matched
+    } catch (error) {
+      if (__KEYWARD_DEBUG__) trace?.fail(error)
+      throw error
+    }
   }
 
   /** A vault that is not open, marked when it can tell that it keeps logins for the page. */
@@ -133,10 +154,18 @@ export class Providers {
   async search(
     query: string,
     scope: string | null = null,
+    parentId?: number,
   ): Promise<VaultView[]> {
+    const trace =
+      __KEYWARD_DEBUG__ && diagnostics?.enabled && parentId !== undefined
+        ? new SearchTrace(diagnostics, parentId)
+        : undefined
     return this.listEach(
       vaultsAllowed(await this.vaults(), scope === null ? null : [scope]),
-      (provider, vaultId) => provider.search(vaultId, query),
+      (provider, vaultId) =>
+        __KEYWARD_DEBUG__ && trace
+          ? trace.search(provider, vaultId, query)
+          : provider.search(vaultId, query),
     )
   }
 
@@ -184,11 +213,12 @@ export class Providers {
       vaultId: string,
       page: URL,
     ) => Promise<LoginSummary[]>,
+    trace?: MatchTrace,
   ): Promise<VaultView[]> {
     if (!page)
       return (await this.vaults()).map((vault) => ({ ...vault, logins: [] }))
     return this.listEach(
-      await this.vaultsForPage(page),
+      await this.vaultsForPage(page, trace),
       async (provider, vaultId) => ({
         logins: await list(provider, vaultId, page),
       }),
@@ -226,8 +256,8 @@ export class Providers {
     return this.all.flatMap((provider) => provider.idleLock ?? [])
   }
 
-  async syncAll(): Promise<void> {
-    await Promise.all(this.all.map((provider) => provider.syncAll?.()))
+  async syncAll(parentId?: number): Promise<void> {
+    await Promise.all(this.all.map((provider) => provider.syncAll?.(parentId)))
   }
 
   /** Combine findings without exchanging passwords or digests between providers. */

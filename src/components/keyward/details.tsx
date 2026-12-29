@@ -15,7 +15,7 @@ export function Details({
   onOpenChange,
   children,
 }: {
-  title: string
+  title: ReactNode
   /** `sm` lines its text up with the labels of a small form, so the arrow comes after it. */
   size?: "default" | "sm"
   /** Whether the section is open, which is its own to say unless given. */

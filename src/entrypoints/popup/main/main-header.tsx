@@ -26,7 +26,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useSavedValue } from "@/hooks/use-saved-value"
-import { secretCopied } from "@/lib/clipboard-message"
+import { secretCopied } from "@/lib/clipboard-state"
 import { t } from "@/lib/i18n"
 import { rememberLoginMethods } from "@/lib/settings"
 import { cn } from "@/lib/utils"

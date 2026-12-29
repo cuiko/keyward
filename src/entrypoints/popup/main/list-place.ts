@@ -12,6 +12,8 @@ export interface ListPlace {
   /** Rebuild a mounted panel list after an item mutation or a jump to another folder. */
   revision?: number
   tab: ProviderTab
+  /** Owned by this popup until its current search is cleared. */
+  searchId?: string
   /** The list filter the user chose, or null while the site decides it. */
   itemFilter: ItemFilter | null
   /** Vaults whose logins for the site were folded. */

@@ -3,10 +3,14 @@
  * that read, change and write the same stored value cannot overwrite each other's changes.
  */
 export function serialQueue(): <T>(task: () => Promise<T>) => Promise<T> {
-  let last: Promise<unknown> = Promise.resolve()
+  let last = Promise.resolve()
   return (task) => {
     const run = last.then(task)
-    last = run.catch(() => {})
+    // Keep only completion in the queue. The result belongs to the caller.
+    last = run.then(
+      () => {},
+      () => {},
+    )
     return run
   }
 }

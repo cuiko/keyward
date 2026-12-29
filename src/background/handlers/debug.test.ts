@@ -93,7 +93,7 @@ describe("debug protocol handler", () => {
     },
   )
 
-  it("cancels only the caller's active request and releases its ID", async () => {
+  it("rejects duplicates per document and releases the ID after cancellation", async () => {
     const { send, cancel, helper } = setup()
     helper.ask.mockImplementationOnce(
       (_message, { signal }) =>
@@ -102,13 +102,42 @@ describe("debug protocol handler", () => {
         ),
     )
     const waiting = send(plain, sender)
-    expect(cancel(plain, { ...sender, documentId: "other" })).toBe(false)
+    const other = { ...sender, documentId: "other" }
+    await expect(send(plain, sender)).rejects.toMatchObject({
+      code: "invalidInput",
+      message: "Duplicate request ID",
+    })
+    await expect(send(plain, other)).resolves.toMatchObject({ cmd: 3 })
+    expect(helper.ask).toHaveBeenCalledTimes(2)
+    expect(cancel(plain, other)).toBe(false)
     expect(cancel(plain, sender)).toBe(true)
     expect(cancel(plain, sender)).toBe(false)
     await expect(waiting).rejects.toMatchObject({ code: "cancelled" })
     expect(cancel(plain, sender)).toBe(false)
     await expect(send(plain, sender)).resolves.toMatchObject({ cmd: 3 })
     expect(helper.lock).not.toHaveBeenCalled()
+  })
+
+  it("releases the same ID after synchronous and asynchronous helper failures", async () => {
+    const { send, cancel, helper } = setup()
+    helper.ask.mockImplementationOnce(() => {
+      throw new Error("Not connected")
+    })
+    await expect(send(plain, sender)).rejects.toThrow("Not connected")
+    expect(cancel(plain, sender)).toBe(false)
+
+    helper.exchange.mockRejectedValueOnce(new Error("Timed out"))
+    const query = {
+      kind: "rawQuery",
+      cmd: 4,
+      qid: "custom",
+      body: {},
+      requestId: plain.requestId,
+      timeoutMs: 100,
+    }
+    await expect(send(query, sender)).rejects.toThrow("Timed out")
+    expect(cancel(query, sender)).toBe(false)
+    await expect(send(query, sender)).resolves.toMatchObject({ STATUS: 31 })
   })
 
   it("does not fabricate a helper reply to a one-way message", async () => {
@@ -134,5 +163,6 @@ describe("debug protocol handler", () => {
       code: "invalidInput",
     })
     expect(helper.ask).not.toHaveBeenCalled()
+    await expect(send(plain, sender)).resolves.toMatchObject({ cmd: 3 })
   })
 })

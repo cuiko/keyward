@@ -446,7 +446,7 @@ async function updateFromPrompt(
   session: PromptSession,
   login: NewLogin,
   targetIds: readonly string[] | undefined,
-): Promise<void> {
+): Promise<boolean> {
   const selectedIds = new Set(
     targetIds ?? session.updates.map((item) => item.vaultId),
   )
@@ -459,9 +459,12 @@ async function updateFromPrompt(
   const succeeded = new Set<string>()
   try {
     for (const { vaultId, loginId } of chosen) {
-      await providers.providerOf(vaultId).update(vaultId, loginId, login)
-      succeeded.add(vaultId)
+      const update = await providers
+        .providerOf(vaultId)
+        .update(vaultId, loginId, login)
+      if (update.confirmed) succeeded.add(vaultId)
     }
+    return succeeded.size > 0
   } catch (error) {
     if (succeeded.size > 0) {
       const remaining = session.updates.filter(
@@ -572,12 +575,18 @@ export async function confirmPrompt(
     },
   }
   await saveOnce(session.tabId, async () => {
+    let confirmed = true
     if (session.updates.length > 0) {
-      await updateFromPrompt(providers, session, login, choices.targetIds)
+      confirmed = await updateFromPrompt(
+        providers,
+        session,
+        login,
+        choices.targetIds,
+      )
     } else {
       await saveFromPrompt(providers, session, login, targetId, choices)
     }
-    await forgetGenerated(session.tabId)
+    if (confirmed) await forgetGenerated(session.tabId)
     await forgetRegistration(session.tabId)
     await endChange(session.tabId)
     await closePrompt(session.tabId)

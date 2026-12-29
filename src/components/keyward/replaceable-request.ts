@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react"
+import { useEffect, useMemo, useRef } from "react"
 
 /** A request this soon after the one that waits is a double click, not a wish to ask again. */
 const ASK_AGAIN_AFTER_MS = 1000
@@ -16,6 +16,13 @@ export function useReplaceableRequest(): {
 } {
   const latest = useRef(0)
   const waitingSince = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      latest.current++
+      waitingSince.current = null
+    },
+    [],
+  )
   return useMemo(
     () => ({
       begin: () => {

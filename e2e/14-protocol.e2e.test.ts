@@ -1,11 +1,45 @@
 import type { Locator, Page } from "playwright-core"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Cmd } from "@/lib/providers/apple/protocol"
-import { type ExtensionHarness, launchExtension } from "./harness"
+import {
+  type ExtensionHarness,
+  launchExtension,
+  restartWorker,
+} from "./harness"
 import { documentLayoutFaults } from "./layout-faults"
 import { MockPasswordsHelper, PAIRING_CODE } from "./mock-passwords-helper"
 
 const debug = process.env.KEYWARD_DEBUG === "1"
+
+function methodMenu(page: Page) {
+  return page.getByRole("combobox", { name: /^(Method|方法)$/ })
+}
+
+async function selectMethod(page: Page, name: string) {
+  await methodMenu(page).click()
+  await page.getByRole("option", { name }).click()
+}
+
+async function checkAdvancedRow(page: Page) {
+  const method = await methodMenu(page).boundingBox()
+  const advanced = await page
+    .getByRole("button", { name: /^(Advanced|高级选项)$/ })
+    .boundingBox()
+  if (!method || !advanced) throw new Error("Missing request controls")
+  expect(method.height).toBe(32)
+  expect(advanced.x).toBeCloseTo(method.x)
+  expect(advanced.y).toBeGreaterThan(method.y + method.height)
+}
+
+async function setUrlMode(page: Page, mode: string) {
+  const advanced = page.getByRole("button", { name: /^(Advanced|高级选项)$/ })
+  if ((await advanced.getAttribute("aria-expanded")) !== "true")
+    await advanced.click()
+  await page
+    .getByRole("combobox", { name: /^(Top-level url mode|外层 url 发送方式)$/ })
+    .click()
+  await page.getByRole("option", { name: mode, exact: true }).click()
+}
 
 // Capture only the test page's copy action, leaving the system clipboard alone.
 async function copyRecord(button: Locator) {
@@ -76,7 +110,11 @@ it.runIf(debug)(
       page.setDefaultTimeout(4000)
       const button = (name: string) =>
         page.getByRole("button", { name, exact: true })
-      const method = page.getByRole("combobox", { name: "方法" })
+      const method = methodMenu(page)
+      const transport = page.getByRole("combobox", {
+        name: "传输方式",
+        exact: true,
+      })
       const command = page.getByLabel("命令号", { exact: true })
       const body = page.locator("textarea")
       const log = page
@@ -93,11 +131,14 @@ it.runIf(debug)(
       expect(await send.isDisabled()).toBe(true)
       await page.setViewportSize({ width: 1440, height: 900 })
       await capture(page, "unpaired")
-      const selectRect = await method.boundingBox()
-      const inputRect = await command.boundingBox()
-      expect(selectRect?.height).toBe(32)
-      expect(selectRect?.height).toBe(inputRect?.height)
-      expect(selectRect?.y).toBe(inputRect?.y)
+      const advanced = button("高级选项")
+      expect(await advanced.getAttribute("aria-expanded")).toBe("false")
+      for (const name of ["命令号", "QID", "Helper 消息 url"]) {
+        expect(await page.getByLabel(name, { exact: true }).isVisible()).toBe(
+          false,
+        )
+      }
+      await checkAdvancedRow(page)
       const formValues = page.getByRole("textbox", { name: "值", exact: true })
       const formAct = formValues.nth(0)
       const formUrl = formValues.nth(1)
@@ -105,37 +146,59 @@ it.runIf(debug)(
       const actionHint = page.getByText(/操作编号。模板用/)
       await actionHint.waitFor()
       await capture(page, "field-help")
-      await command.hover()
+      await advanced.hover()
       await actionHint.waitFor({ state: "hidden" })
+      await advanced.click()
+      expect(await command.inputValue()).toBe("4")
       await button("Helper 消息 url · 说明").press("Enter")
-      await page.getByText(/两个字段独立编辑/).waitFor()
+      await page.getByText(/跟随时使用当前 body.URL/).waitFor()
       await capture(page, "url-help-zh")
       await page.keyboard.press("Escape")
-      await page.getByText(/两个字段独立编辑/).waitFor({ state: "hidden" })
+      await page
+        .getByText(/跟随时使用当前 body.URL/)
+        .waitFor({ state: "hidden" })
       expect(await button("格式化").count()).toBe(0)
       expect(await formAct.inputValue()).toBe("5")
       await formUrl.fill("form.example.test")
-      expect(
-        await page.getByLabel("Helper 消息 url", { exact: true }).inputValue(),
-      ).toBe("example.test")
-      await capture(page, "url-mismatch-zh")
-      await button("用 body.URL 填入外层").click()
-      expect(
-        await page.getByLabel("Helper 消息 url", { exact: true }).inputValue(),
-      ).toBe("form.example.test")
-      expect(await button("用 body.URL 填入外层").count()).toBe(0)
+      const outer = page.getByRole("textbox", {
+        name: "Helper 消息 url",
+        exact: true,
+      })
+      expect(await outer.inputValue()).toBe("form.example.test")
+      expect(await outer.isEditable()).toBe(false)
+      await capture(page, "url-follow-zh")
       await button("JSON").click()
       expect(await body.inputValue()).toContain("form.example.test")
       await body.fill('{"ACT":7,"URL":"json.example.test"}')
+      expect(await outer.inputValue()).toBe("json.example.test")
       await button("表单").click()
       expect(await formAct.inputValue()).toBe("7")
       expect(await formUrl.inputValue()).toBe("json.example.test")
-      await button("明文请求").click()
+      await method.click()
+      await capture(page, "methods-zh")
+      await page.getByRole("option", { name: /CmdSetIconNTitle/ }).click()
+      expect(await advanced.getAttribute("aria-expanded")).toBe("false")
+      await advanced.click()
+      expect(await command.inputValue()).toBe("3")
+      await advanced.click()
       await send.click()
       await log
         .getByText(/UnknownPage/)
         .first()
         .waitFor()
+      await selectMethod(page, "Hello")
+      await page.getByText(/当前消息没有字段，可直接发送/).waitFor()
+      await send.click()
+      await log
+        .getByRole("heading", { name: /macOS 26\.0 · 自动强密码标记 1/ })
+        .waitFor()
+      await capture(page, "hello-zh")
+      await button("助手通知").click()
+      const notifications = page.getByRole("dialog", { name: "助手通知" })
+      helper.notify({ cmd: Cmd.OneTimeCodeAvailable })
+      await notifications.getByText("有可用的验证码").waitFor()
+      await capture(page, "notifications-zh")
+      await page.keyboard.press("Escape")
       expect(helper.pairingMessages).toBe(0)
       await start.click()
       await button("取消配对").click()
@@ -156,7 +219,7 @@ it.runIf(debug)(
         response: { phase: "paired" },
         status: "success",
       })
-      await button("加密查询").click()
+      await selectMethod(page, "CmdGetLoginNames4URL")
       await button("JSON").click()
       await body.fill('{"bad":')
       await button("表单").click()
@@ -192,11 +255,11 @@ it.runIf(debug)(
           tokens.map((token) => getComputedStyle(token).color),
         )
       expect(new Set(colors).size).toBe(3)
-      await method.click()
-      await page
-        .getByRole("option", { name: /CmdGetPassword4LoginName/ })
-        .click()
+      await selectMethod(page, "CmdGetPassword4LoginName")
+      expect(await advanced.getAttribute("aria-expanded")).toBe("false")
+      await advanced.click()
       expect(await command.inputValue()).toBe("5")
+      await advanced.click()
       const release = helper.holdReads()
       await send.click()
       await expect
@@ -216,20 +279,39 @@ it.runIf(debug)(
         .waitFor()
       expect(await page.getByText("已取消", { exact: true }).count()).toBe(1)
       expect(await button("锁定").isEnabled()).toBe(true)
-      await method.click()
-      await page.getByRole("option", { name: "自定义命令" }).click()
+      await selectMethod(page, "自定义命令")
+      expect(await transport.textContent()).toContain("加密查询")
       expect(await method.textContent()).toContain("自定义命令")
       expect(await command.inputValue()).toBe("")
       await send.click()
       await page.getByText("命令号必须是非负整数。").waitFor()
       await command.fill("41")
-      await page.getByLabel("QID", { exact: true }).fill("CustomQuery")
+      const qid = page.getByLabel("QID", { exact: true })
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await advanced.click()
+        await qid.waitFor({ state: "hidden" })
+        await send.click()
+        await page.getByText("请输入 QID。").waitFor()
+        await expect
+          .poll(() => qid.evaluate((field) => field === document.activeElement))
+          .toBe(true)
+      }
+      await qid.fill("CustomQuery")
       await body.fill('{"URL":"example.test","extra":true}')
       await button("格式化").click()
       expect(await body.inputValue()).toContain('  "extra": true')
       expect(await command.inputValue(), "after format").toBe("41")
-      await button("单向消息").click()
-      expect(await command.inputValue(), "post").toBe("13")
+      await capture(page, "custom-zh")
+      const methodLabel = page.getByText("方法", { exact: true })
+      expect(
+        await methodLabel.evaluate((label) => {
+          const { x, y } = label.getBoundingClientRect()
+          return label.contains(document.elementFromPoint(x + 2, y + 2))
+        }),
+      ).toBe(true)
+      await selectMethod(page, "LaunchPasswordsApp")
+      expect(await transport.count()).toBe(0)
+      expect(await advanced.getAttribute("aria-expanded")).toBe("false")
       await capture(page, "launch-zh")
       expect(
         await page
@@ -255,7 +337,8 @@ it.runIf(debug)(
       await log.getByRole("button", { name: /对比 #/ }).click()
       await log.getByText("移除 searchQueryURL", { exact: true }).waitFor()
       await capture(page, "comparison-zh")
-      await button("加密查询").click()
+      await selectMethod(page, "自定义命令")
+      expect(await transport.textContent()).toContain("加密查询")
       expect(await command.inputValue()).toBe("41")
       await send.click()
       await log
@@ -283,12 +366,11 @@ it.runIf(debug)(
       await extension.clearStorage({ theme: "dark" })
       const page = await extension.openExtensionPage("options.html#debug")
       page.setDefaultTimeout(4000)
-      const method = page.getByRole("combobox", { name: "Method" })
-      await method.click()
-      await page.getByRole("option", { name: /CmdSetPassword/ }).click()
+      await selectMethod(page, "CmdSetPassword4LoginName_URL")
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 840 })
         await capture(page, `dark-form-${width}`)
+        await checkAdvancedRow(page)
         const send = await page
           .getByRole("button", { name: "Send", exact: true })
           .boundingBox()
@@ -302,6 +384,7 @@ it.runIf(debug)(
       for (const width of [1280, 1024, 800, 390]) {
         await page.setViewportSize({ width, height: 840 })
         await capture(page, `dark-${width}`)
+        await checkAdvancedRow(page)
         const send = page.getByRole("button", { name: "Send", exact: true })
         expect(
           await send.evaluate((element) => {
@@ -367,7 +450,7 @@ it.runIf(debug)(
           .count(),
       ).toBe(0)
       await button("Clear").click()
-      await button("Plain").click()
+      await selectMethod(page, "CmdSetIconNTitle")
       const payload = page.getByRole("textbox", { name: "Value", exact: true })
       expect(await payload.evaluate((element) => element.tagName)).toBe(
         "TEXTAREA",
@@ -376,11 +459,21 @@ it.runIf(debug)(
       const timeout = page.getByLabel("Timeout (ms)", { exact: true })
       await timeout.fill("0")
       await button("Advanced").click()
+      await timeout.waitFor({ state: "hidden" })
       await button("Send").click()
       await page.getByText(/Timeout must be between/).waitFor()
       expect(await timeout.getAttribute("aria-invalid")).toBe("true")
+      await expect
+        .poll(() =>
+          timeout.evaluate((field) => field === document.activeElement),
+        )
+        .toBe(true)
       await page.getByLabel("Reply command", { exact: true }).fill("82")
-      await page.getByLabel("Timeout (ms)", { exact: true }).fill("150")
+      await timeout.fill("150")
+      await page
+        .getByRole("region", { name: "Request preview" })
+        .getByText(/Reply 82 · Timeout 150 ms/)
+        .waitFor()
       await button("Send").click()
       await page
         .getByText(/did not answer command/)
@@ -408,7 +501,7 @@ it.runIf(debug)(
         .waitFor()
       await page.getByRole("link", { name: "Protocol debug" }).click()
       await button("Lock").waitFor()
-      await page.getByText("No requests yet").waitFor()
+      await page.getByRole("region", { name: "Request preview" }).waitFor()
       expect(helper.pairingMessages).toBe(4)
     } finally {
       await extension.close()
@@ -443,13 +536,14 @@ it.runIf(debug)(
       expect(await send.isDisabled()).toBe(true)
       expect(await values.first().getAttribute("aria-invalid")).toBe("true")
       expect(await keys.first().getAttribute("aria-invalid")).toBeNull()
+      await setUrlMode(page, "手动指定")
       await input("Helper 消息 url").fill("outer.example.test")
       await values.nth(1).fill("inner.example.test")
       await values.nth(1).press("Control+Enter")
       await button("JSON").click()
       expect(await button("表单").getAttribute("aria-pressed")).toBe("true")
-      await button("明文请求").click()
-      await button("加密查询").click()
+      await selectMethod(page, "CmdSetIconNTitle")
+      await selectMethod(page, "CmdGetLoginNames4URL")
       expect(await values.first().inputValue()).toBe("")
       expect(await page.getByRole("alert").textContent()).toBe(
         "请输入有效数字。",
@@ -548,6 +642,61 @@ it.runIf(debug)(
   },
 )
 
+it.runIf(debug)(
+  "preserves every raw entry in the Chinese response and its copy",
+  async () => {
+    const extension = await launchExtension({ showsScrollbars: true })
+    const helper = await MockPasswordsHelper.install(extension)
+    try {
+      await extension.clearStorage({
+        appleEnabled: true,
+        language: "zh-CN",
+        theme: "dark",
+      })
+      const page = await extension.openExtensionPage("options.html#debug")
+      page.setDefaultTimeout(4000)
+      const button = (name: string) =>
+        page.getByRole("button", { name, exact: true })
+      await button("开始配对").click()
+      const pin = page.getByLabel("配对码", { exact: true })
+      await pin.fill(PAIRING_CODE)
+      await pin.press("Enter")
+      await button("锁定").waitFor()
+      await button("清空").click()
+      const sites = ["example.test"]
+      const response = {
+        STATUS: 0,
+        Entries: [
+          { USR: "listed", PWD: "Not Included", sites },
+          { USR: "empty", PWD: "", sites },
+          { USR: "missing", sites },
+          ...Array.from({ length: 4 }, (_, i) => ({
+            USR: `demo-${i}`,
+            PWD: null,
+            sites,
+          })),
+        ],
+      }
+      const query = vi.spyOn(helper, "answerQuery").mockResolvedValue(response)
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await button("发送").click()
+      const raw = page.locator('code[data-direction="response"]')
+      expect(JSON.parse((await raw.textContent()) ?? "null")).toEqual(response)
+      expect(await page.getByRole("region", { name: "PWD" }).count()).toBe(0)
+      await capture(page, "pwd-zh")
+      await page.setViewportSize({ width: 390, height: 780 })
+      await raw.scrollIntoViewIfNeeded()
+      await capture(page, "pwd-zh-narrow")
+      const copied = await copyRecord(button("复制请求和结果"))
+      expect(JSON.parse(copied ?? "null").response).toEqual(response)
+      expect(query).toHaveBeenCalledOnce()
+    } finally {
+      await extension.close()
+      helper.close()
+    }
+  },
+)
+
 describe.runIf(debug)("protocol editor scenarios", () => {
   let extension: ExtensionHarness
   let helper: MockPasswordsHelper
@@ -585,7 +734,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
   }
 
   it("sends command 13 with no fields or a top-level search URL, with no invented reply", async () => {
-    await button("Post").click()
+    await selectMethod(page, "LaunchPasswordsApp")
     const preview = page.getByRole("region", { name: "Request preview" })
     const send = button("Send")
     await capture(page, "launch-optional")
@@ -675,21 +824,117 @@ describe.runIf(debug)("protocol editor scenarios", () => {
     expect(helper.queries).toEqual([])
   })
 
-  it("aligns the outer url only on demand, leaving the JSON intact and previously sent queries unchanged", async () => {
+  it("lists code accounts by frame URL and sends the selected username on a read", async () => {
+    await pair()
+    const query = vi.spyOn(helper, "answerQuery")
+    const site = "example.test"
+    helper.logins = ["first", "second"].map((username) => ({
+      site,
+      username,
+      password: "fixture-only",
+      code: "000000",
+    }))
+    const frameURLs = ["https://example.test/login"]
+    await page.setViewportSize({ width: 1280, height: 840 })
+    await selectMethod(page, "CmdGetOneTimeCodes")
+    const key = input("Field name").last()
+    expect(await key.inputValue()).toBe("frameURLs")
+    await page.evaluate(() => document.fonts.ready)
+    expect(
+      await key.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBeLessThanOrEqual(1)
+    await button("Advanced").click()
+    expect(
+      await page
+        .getByRole("combobox", { name: "Top-level url mode" })
+        .textContent(),
+    ).toContain("Omit")
+    await button("Advanced").click()
+    await button("frameURLs · Help").press("Enter")
+    await page.getByText(/Command 16 lists accounts/).waitFor()
+    await page.keyboard.press("Escape")
+    await button("Send").click()
+    const latest = logs().first()
+    const response = latest.locator('code[data-direction="response"]')
+    await response.waitFor()
+    expect(query.mock.calls).toEqual([
+      [Cmd.GetOneTimeCodes, { ACT: 5, TYPE: "oneTimeCodes", frameURLs }],
+    ])
+    expect(
+      JSON.parse((await response.textContent()) ?? "null").Entries,
+    ).toEqual(
+      helper.logins.map(({ username }) => ({
+        username,
+        domain: site,
+        source: "totp",
+      })),
+    )
+    await capture(page, "code-list")
+    await selectMethod(page, "CmdDidFillOneTimeCode")
+    expect(await input("Field name").last().inputValue()).toBe("username")
+    await button("username · Help").press("Enter")
+    await page.getByText(/For command 17/).waitFor()
+    await page.keyboard.press("Escape")
+    await input("Value").last().fill("second")
+    await button("Send").click()
+    await expect.poll(() => logs().count()).toBe(2)
+    await response.waitFor()
+    expect(query).toHaveBeenLastCalledWith(Cmd.DidFillOneTimeCode, {
+      ACT: 2,
+      TYPE: "oneTimeCodes",
+      frameURLs,
+      username: "second",
+    })
+  })
+
+  it("keeps body hints independent of an invalid timeout", async () => {
+    const timeout = input("Timeout (ms)")
+    const invalidPreview = page.getByText(
+      "Complete the parameters to preview this request.",
+    )
+    await input("Value").nth(1).fill("inner.example.test")
+    await button("Advanced").click()
+    await timeout.fill("")
+    await invalidPreview.waitFor()
+    expect(await input("Top-level url").isEditable()).toBe(false)
+    expect(await input("Top-level url").inputValue()).toBe("inner.example.test")
+    await selectMethod(page, "CmdDidFillOneTimeCode")
+    await button("JSON").click()
+    await button("username").click()
+    const body = input("Request body")
+    const json = await body.inputValue()
+    expect(JSON.parse(json).username).toBe("")
+    if (!(await timeout.isVisible())) await button("Advanced").click()
+    await timeout.fill("")
+    await invalidPreview.waitFor()
+    expect(await button("username").count()).toBe(0)
+    await timeout.fill("5000")
+    await invalidPreview.waitFor({ state: "hidden" })
+    const preview = page.getByRole("region", { name: "Request preview" })
+    const shown = await preview.locator("code").textContent()
+    expect(JSON.parse(shown ?? "null").body).toEqual(JSON.parse(json))
+    expect(await body.inputValue()).toBe(json)
+    expect(helper.queries).toEqual([])
+  })
+
+  it("follows the current URL, isolates manual overrides and preserves the sent request", async () => {
     await pair()
     await button("JSON").click()
     const outer = input("Top-level url")
     const body = input("Request body")
     const json = '{"URL":"inner.example.test", "ACT":5, "extra":[false,0]}'
-    const align = button("Set url from body.URL")
     await body.fill(json)
-    await align.click()
+    await button("Advanced").click()
     expect(await outer.inputValue()).toBe("inner.example.test")
-    expect(
-      await outer.evaluate((node) => node === document.activeElement),
-    ).toBe(true)
+    expect(await outer.isEditable()).toBe(false)
     expect(await body.inputValue()).toBe(json)
     expect(helper.queries).toEqual([])
+    const preview = page.getByRole("region", { name: "Request preview" })
+    expect(
+      JSON.parse((await preview.locator("code").textContent()) ?? "null"),
+    ).toMatchObject({ url: "inner.example.test", body: JSON.parse(json) })
+    await capture(page, "advanced-follow")
+    await setUrlMode(page, "Enter manually")
     await outer.fill("outer.example.test")
     await button("Send").click()
     const first = logs().first()
@@ -700,10 +945,9 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       .click()
     await page.getByText(/encrypted body \(SMSG\)/).waitFor()
     await page.keyboard.press("Escape")
-    await outer.fill("")
+    await setUrlMode(page, "Omit")
     await button("Preview").click()
-    const preview = page.getByRole("region", { name: "Request preview" })
-    await preview.getByText(/without a top-level url/).waitFor()
+    await preview.waitFor()
     expect(
       JSON.parse((await preview.locator("code").textContent()) ?? "null"),
     ).toEqual({
@@ -712,10 +956,14 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       body: JSON.parse(json),
     })
     await page.setViewportSize({ width: 390, height: 780 })
-    await align.click()
+    await setUrlMode(page, "Follow body.URL")
     expect(await outer.inputValue()).toBe("inner.example.test")
+    await setUrlMode(page, "Enter manually")
+    expect(await outer.inputValue()).toBe("outer.example.test")
     await outer.fill("")
-    await preview.getByText(/without a top-level url/).waitFor()
+    expect(
+      JSON.parse((await preview.locator("code").textContent()) ?? "null"),
+    ).not.toHaveProperty("url")
     await capture(page, "url-omitted")
     await page.setViewportSize({ width: 1280, height: 760 })
     await button("Send").click()
@@ -735,6 +983,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       url: "outer.example.test",
       body: JSON.parse(json),
     })
+    await setUrlMode(page, "Follow body.URL")
     for (const invalid of [
       "{",
       '{"URL":false}',
@@ -743,40 +992,43 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       '{"url":"other.example.test"}',
     ]) {
       await body.fill(invalid)
-      expect(await align.count()).toBe(0)
+      expect(await outer.inputValue()).toBe("")
     }
-    await page.getByRole("combobox", { name: "Method" }).click()
-    await page.getByRole("option", { name: /CmdSetPassword/ }).click()
+    await selectMethod(page, "CmdSetPassword4LoginName_URL")
     await body.fill('{"URL":"saved.example.test","NURL":"new.example.test"}')
-    expect(await align.count()).toBe(0)
-    expect(await outer.inputValue()).toBe("")
+    await button("Advanced").click()
+    expect(
+      await page
+        .getByRole("combobox", { name: "Top-level url mode" })
+        .textContent(),
+    ).toContain("Omit")
+    expect(await outer.count()).toBe(0)
     expect(helper.queries).toEqual([4, 4])
+    expect(helper.queryUrls).toEqual(["outer.example.test", undefined])
   })
 
   it("selects any method directly, restores each draft and compares repeated requests", async () => {
     await pair()
-    const method = page.getByRole("combobox", { name: "Method", exact: true })
-    const chosen = (name: RegExp) => page.getByRole("option", { name })
     await input("Value").nth(1).fill("first.example.test")
-    await page.getByText(/url and body.URL differ/).waitFor()
+    expect(await button("Advanced").getAttribute("aria-expanded")).toBe("false")
     await button("Send").click()
     await logs()
       .first()
       .getByText(/No matches/)
       .waitFor()
-    await method.click()
+    await methodMenu(page).click()
     await capture(page, "methods")
-    await chosen(/LaunchPasswordsApp/).click()
-    expect(await button("Post").getAttribute("aria-pressed")).toBe("true")
+    await page.getByRole("option", { name: /LaunchPasswordsApp/ }).click()
+    await button("Advanced").click()
+    expect(await input("Command").inputValue()).toBe("13")
+    expect(await input("QID").count()).toBe(0)
+    expect(await input("Timeout (ms)").count()).toBe(0)
     await input("Value").fill("https://second.example.test")
-    await method.click()
-    await chosen(/CmdGetLoginNames4URL/).click()
+    await selectMethod(page, "CmdGetLoginNames4URL")
     expect(await input("Value").nth(1).inputValue()).toBe("first.example.test")
-    await method.click()
-    await chosen(/CmdGetPassword4LoginName/).click()
+    await selectMethod(page, "CmdGetPassword4LoginName")
     await input("Value").last().fill("draft-only")
-    await method.click()
-    await chosen(/CmdGetLoginNames4URL/).click()
+    await selectMethod(page, "CmdGetLoginNames4URL")
     expect(await input("Value").nth(1).inputValue()).toBe("first.example.test")
     await button("Remove field").first().click()
     await button("Restore ACT").click()
@@ -791,6 +1043,10 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       .first()
       .getByRole("button", { name: /Compare with/ })
       .click()
+    expect(helper.queryUrls).toEqual([
+      "first.example.test",
+      "third.example.test",
+    ])
     await logs().first().getByText("body.URL", { exact: true }).waitFor()
     await capture(page, "comparison")
     await logs().last().getByRole("button").first().click()
@@ -801,26 +1057,170 @@ describe.runIf(debug)("protocol editor scenarios", () => {
     expect(
       await logs().first().getByText("body.URL", { exact: true }).isVisible(),
     ).toBe(true)
-    await button("Post").click()
+    await selectMethod(page, "LaunchPasswordsApp")
     expect(await input("Value").inputValue()).toBe(
       "https://second.example.test",
     )
     expect(helper.launches).toEqual([])
   })
 
+  it("offers transport only for custom commands and isolates their drafts", async () => {
+    const transport = page.getByRole("combobox", {
+      name: "Transport",
+      exact: true,
+    })
+    const command = input("Command")
+    async function selectTransport(name: string) {
+      await transport.click()
+      await page.getByRole("option", { name, exact: true }).click()
+      expect(await transport.textContent()).toContain(name)
+    }
+
+    for (const name of ["Query", "Plain", "Post"]) {
+      expect(await button(name).count()).toBe(0)
+    }
+    expect(await transport.count()).toBe(0)
+    await selectMethod(page, "LaunchPasswordsApp")
+    expect(await transport.count()).toBe(0)
+    await selectMethod(page, "Custom command")
+    expect(await transport.textContent()).toContain("Post")
+    expect(await command.inputValue()).toBe("")
+    expect(await input("Field name").count()).toBe(0)
+    await command.fill("43")
+
+    await selectTransport("Query")
+    expect(await command.inputValue()).toBe("")
+    await command.fill("41")
+    await input("QID").fill("CustomQuery")
+    await button("JSON").click()
+    const query = '{"queryOnly":true}'
+    await input("Request body").fill(query)
+
+    await selectTransport("Plain")
+    expect(await command.inputValue()).toBe("")
+    expect(await input("QID").count()).toBe(0)
+    expect(await button("Form").getAttribute("aria-pressed")).toBe("true")
+    expect(await input("Field name").count()).toBe(0)
+    await command.fill("42")
+    await button("JSON").click()
+    expect(await input("Message fields").inputValue()).toBe("{}")
+    const plain = '{"plainOnly":true}'
+    await input("Message fields").fill(plain)
+
+    await selectMethod(page, "CmdGetLoginNames4URL")
+    expect(await transport.count()).toBe(0)
+    expect(await button("Advanced").getAttribute("aria-expanded")).toBe("false")
+    await button("Advanced").click()
+    expect(await command.inputValue()).toBe("4")
+    await selectMethod(page, "Custom command")
+    expect(await transport.textContent()).toContain("Plain")
+    expect(await command.inputValue()).toBe("42")
+    expect(await input("Message fields").inputValue()).toBe(plain)
+    await selectTransport("Post")
+    expect(await command.inputValue()).toBe("43")
+    expect(await input("Timeout (ms)").count()).toBe(0)
+    await selectTransport("Query")
+    expect(await command.inputValue()).toBe("41")
+    expect(await input("QID").inputValue()).toBe("CustomQuery")
+    expect(await input("Request body").inputValue()).toBe(query)
+  })
+
   it("keeps the method list and the selected method usable at 360px", async () => {
     await page.setViewportSize({ width: 360, height: 560 })
-    const method = page.getByRole("combobox", { name: "Method", exact: true })
-    await method.click()
+    await methodMenu(page).click()
     await capture(page, "methods-narrow")
     const options = page.getByRole("option")
     expect(await options.count()).toBe(9)
     await page.keyboard.press("End")
     await page.keyboard.press("ArrowUp")
     await page.keyboard.press("Enter")
+    await button("Advanced").click()
     expect(await input("Command").inputValue()).toBe("13")
     expect(await input("Field name").inputValue()).toBe("searchQueryURL")
     await capture(page, "launch-narrow")
+    const command = input("Command")
+    await command.selectText()
+    await page.keyboard.type("123")
+    expect(await command.inputValue()).toBe("123")
+    expect(
+      await command.evaluate((field) => document.activeElement === field),
+    ).toBe(true)
+    expect(await methodMenu(page).textContent()).toContain("Custom command")
+    const transport = page.getByRole("combobox", { name: "Transport" })
+    expect(await transport.textContent()).toContain("Post")
+    for (const control of [command, transport]) {
+      expect(
+        await control.evaluate((element) => {
+          const { left, top, width, height } = element.getBoundingClientRect()
+          return element.contains(
+            document.elementFromPoint(left + width / 2, top + height / 2),
+          )
+        }),
+        "The send bar must leave the focused command and its transport visible",
+      ).toBe(true)
+    }
+    await capture(page, "custom-narrow")
+    await button("Reset template").click()
+    expect(await command.inputValue()).toBe("13")
+    expect(await transport.count()).toBe(0)
+  })
+
+  it("separates unsolicited notifications from replies without retaining payloads", async () => {
+    const bell = button("Helper notifications")
+    await bell.click()
+    const notices = page.getByRole("dialog", { name: "Helper notifications" })
+    await notices.getByText("No notifications yet").waitFor()
+    helper.notify({ cmd: 88, payload: "not an event" })
+    helper.notify({ cmd: Cmd.OneTimeCodeAvailable, payload: "fixture-only" })
+    await notices.getByText("OneTimeCodeAvailable").waitFor()
+    expect(await notices.getByRole("listitem").count()).toBe(1)
+    expect(await notices.textContent()).not.toContain("fixture-only")
+    expect(await logs().count()).toBe(0)
+    expect(helper.pairingMessages).toBe(0)
+    await capture(page, "notifications")
+    await page.keyboard.press("Escape")
+    await selectMethod(page, "CmdSetIconNTitle")
+    await button("Advanced").click()
+    await input("Reply command").fill("15")
+    await button("Send").click()
+    await button("Cancel request").waitFor()
+    helper.notify({ cmd: Cmd.OneTimeCodeAvailable })
+    await expect.poll(() => bell.textContent()).toContain("2")
+    await button("Cancel request").click()
+    await logs().first().getByText("Cancelled", { exact: true }).waitFor()
+    for (let i = 0; i < 20; i++)
+      helper.notify({ cmd: Cmd.OneTimeCodeAvailable })
+    helper.notify({ cmd: Cmd.ReloginNeeded })
+    helper.notify({ cmd: Cmd.PasswordsDisabled })
+    await bell.click()
+    await notices.getByText("PasswordsDisabled").waitFor()
+    expect(await notices.getByRole("listitem").count()).toBe(20)
+    expect(await notices.getByRole("listitem").nth(1).textContent()).toContain(
+      "ReloginNeeded",
+    )
+    await page.setViewportSize({ width: 390, height: 640 })
+    await capture(page, "notifications-narrow")
+    await button("Clear notifications").click()
+    await notices.getByText("No notifications yet").waitFor()
+    expect(await logs().count()).toBe(1)
+  })
+
+  it("reconnects notifications after a worker restart without starting pairing", async () => {
+    const other = await extension.openExtensionPage("options.html")
+    await restartWorker(extension, other, extension.serviceWorker)
+    await other.close()
+    await page.bringToFront()
+    await button("Helper notifications").click()
+    await page.getByText("Notifications disconnected").waitFor()
+    await button("Reconnect").click()
+    await button("Reconnect").waitFor({ state: "hidden" })
+    await page.keyboard.press("Escape")
+    await button("Refresh status").click()
+    await logs().first().getByText("Received", { exact: true }).waitFor()
+    helper.notify({ cmd: Cmd.OneTimeCodeAvailable })
+    await button("Helper notifications").click()
+    await page.getByText("OneTimeCodeAvailable", { exact: true }).waitFor()
+    expect(helper.pairingMessages).toBe(0)
   })
 
   it("recovers from the helper disconnecting, without prompting for a new code", async () => {
@@ -830,30 +1230,45 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       .getByText(/Helper unavailable/)
       .first()
       .waitFor()
-    for (const kind of ["Query", "Plain", "Post"]) {
-      await button(kind).click()
+    for (const method of [
+      "CmdGetLoginNames4URL",
+      "CmdSetIconNTitle",
+      "LaunchPasswordsApp",
+    ]) {
+      await selectMethod(page, method)
       expect(await button("Send").isDisabled()).toBe(true)
     }
     await button("Refresh status").click()
     await button("Start pairing").waitFor()
     expect(helper.pairingMessages).toBe(2)
-    await button("Query").click()
+    await selectMethod(page, "CmdGetLoginNames4URL")
     expect(await button("Send").isDisabled()).toBe(true)
-    await button("Plain").click()
-    await page.getByRole("combobox", { name: "Method" }).click()
-    await page.getByRole("option", { name: /Hello/ }).click()
+    await selectMethod(page, "Hello")
     await button("Send").click()
-    await logs()
-      .first()
-      .getByText(/capabilities/)
-      .first()
+    const hello = logs().first()
+    await hello
+      .getByRole("heading", {
+        name: /macOS 26\.0 · Automatic strong passwords flag 1/,
+      })
       .waitFor()
+    const raw = await hello
+      .locator('code[data-direction="response"]')
+      .textContent()
+    expect(JSON.parse(raw ?? "null")).toMatchObject({
+      cmd: Cmd.Hello,
+      capabilities: {
+        supportsAutomaticStrongPasswords: 1,
+        operatingSystem: { name: "macos" },
+      },
+    })
+    await capture(page, "hello")
+    expect(helper.pairingMessages).toBe(2)
     await pair()
     expect(helper.pairingMessages).toBe(4)
   })
 
   it("keeps send and cancel reachable across short split-view windows", async () => {
-    await button("Plain").click()
+    await selectMethod(page, "CmdSetIconNTitle")
     await button("Advanced").click()
     await input("Reply command").fill("82")
     await input("Timeout (ms)").fill("60000")
@@ -921,6 +1336,60 @@ describe.runIf(debug)("protocol editor scenarios", () => {
     ).toBe(true)
   })
 
+  it("shows the raw reply without interpreting credential types or issuing extra reads", async () => {
+    await pair()
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const sites = ["example.test"]
+    const account = { USR: "demo", PWD: null, sites }
+    const list = {
+      STATUS: 0,
+      Entries: [
+        { USR: "listed", PWD: "Not Included", sites },
+        account,
+        { USR: "empty", PWD: "", sites },
+        { USR: "missing", sites },
+      ],
+    }
+    const read = {
+      STATUS: 0,
+      Entry_0: account,
+      Entries: [account],
+      RequiresUserAuthenticationToFill: true,
+    }
+    vi.spyOn(helper, "answerQuery").mockImplementation(async (cmd, query) => {
+      helper.queries.push(cmd)
+      if (query.URL === "example.test") {
+        if (cmd === Cmd.GetLoginNamesForUrl) return list
+        if (cmd === Cmd.GetPasswordForLoginName && query.USR === account.USR)
+          return read
+      }
+      return { STATUS: 3 }
+    })
+
+    async function checkResponse(expected: object, shot: string) {
+      const latest = logs().first()
+      const raw = latest.locator('code[data-direction="response"]')
+      expect(JSON.parse((await raw.textContent()) ?? "null")).toEqual(expected)
+      expect(await latest.getByRole("region", { name: "PWD" }).count()).toBe(0)
+      expect(await latest.textContent()).not.toMatch(/passkey/i)
+      await capture(page, shot)
+    }
+
+    await button("Send").click()
+    await checkResponse(list, "pwd-list")
+    expect(helper.queries).toEqual([Cmd.GetLoginNamesForUrl])
+
+    await selectMethod(page, "CmdGetPassword4LoginName")
+    await input("Value").last().fill(account.USR)
+    await button("Send").click()
+    await expect.poll(() => logs().count()).toBe(2)
+    await checkResponse(read, "pwd-read")
+    expect(helper.queries).toEqual([
+      Cmd.GetLoginNamesForUrl,
+      Cmd.GetPasswordForLoginName,
+    ])
+  })
+
   it("keeps every mock entry for a shared IP, with long text and distinct ports", async () => {
     await pair()
     const site = "192.0.2.30"
@@ -930,6 +1399,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       alsoFor: [`${site}:${8000 + index}`],
       password: "fixture-only",
     }))
+    await setUrlMode(page, "Enter manually")
     await input("Top-level url").fill("outer.example.test")
     await input("Value").nth(1).fill(site)
     await button("Send").click()
@@ -972,7 +1442,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
         .textContent(),
     ).toContain("长文本")
     await button("Clear").click()
-    await page.getByText("No requests yet").waitFor()
+    await page.getByRole("region", { name: "Request preview" }).waitFor()
     expect(await logs().count()).toBe(0)
     expect(
       await page.getByRole("region", { name: "Request preview" }).count(),
@@ -993,10 +1463,11 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       .first()
       .getByText(/previous-session/)
       .waitFor()
+    await setUrlMode(page, "Enter manually")
     await input("Top-level url").fill("edited.example.test")
-    await button("Plain").click()
+    await selectMethod(page, "CmdSetIconNTitle")
     await input("Value").fill("other-draft")
-    await button("Query").click()
+    await selectMethod(page, "CmdGetLoginNames4URL")
     await extension.lockFromElsewhere()
     await page.bringToFront()
     await button("Start pairing").waitFor()
@@ -1004,8 +1475,9 @@ describe.runIf(debug)("protocol editor scenarios", () => {
     expect(await page.locator("main").textContent()).not.toContain(
       "previous-session",
     )
+    await button("Advanced").click()
     expect(await input("Top-level url").inputValue()).toBe("example.test")
-    await button("Plain").click()
+    await selectMethod(page, "CmdSetIconNTitle")
     expect(await input("Value").inputValue()).not.toBe("other-draft")
     await pair()
     expect(await logs().count()).toBe(0)
@@ -1018,8 +1490,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
     await pair()
     const other = await extension.openExtensionPage("options.html#debug")
     await page.bringToFront()
-    await page.getByRole("combobox", { name: "Method" }).click()
-    await page.getByRole("option", { name: /CmdGetPassword4LoginName/ }).click()
+    await selectMethod(page, "CmdGetPassword4LoginName")
     const release = helper.holdReads()
     try {
       await input("Value").last().fill("before-lock")
@@ -1030,7 +1501,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       await other
         .getByRole("button", { name: "Start pairing", exact: true })
         .waitFor({ timeout: 4000 })
-      await page.getByText("No requests yet").waitFor()
+      await page.getByRole("region", { name: "Request preview" }).waitFor()
       await page.bringToFront()
       await button("Start pairing").waitFor()
       expect(await button("Cancel request").count()).toBe(0)
@@ -1052,8 +1523,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
 
   it("keeps a running request immutable across edits, switches and repeated shortcuts", async () => {
     await pair()
-    await page.getByRole("combobox", { name: "Method" }).click()
-    await page.getByRole("option", { name: /CmdGetPassword4LoginName/ }).click()
+    await selectMethod(page, "CmdGetPassword4LoginName")
     const release = helper.holdReads()
     try {
       await input("Value").last().fill("initial")
@@ -1063,7 +1533,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       expect(await button("Copy request and result").isDisabled()).toBe(true)
       await input("Value").last().fill("edited")
       await input("Value").last().press("Control+Enter")
-      await button("Plain").click()
+      await selectMethod(page, "CmdSetIconNTitle")
       await input("Value").press("Meta+Enter")
       await button("Cancel request").click()
       await logs().first().getByText("Cancelled", { exact: true }).waitFor()
@@ -1071,7 +1541,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       expect(await logs().first().locator("code").count()).toBe(1)
       expect(await logs().first().textContent()).toContain("initial")
       expect(await logs().first().textContent()).not.toContain("edited")
-      await button("Query").click()
+      await selectMethod(page, "CmdGetPassword4LoginName")
       expect(await input("Value").last().inputValue()).toBe("edited")
       await button("Send").click()
       await expect.poll(() => helper.queries.length).toBe(2)
@@ -1088,7 +1558,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
   })
 
   it("round-trips multiline strings without losing focus and removes the last row by keyboard", async () => {
-    await button("Plain").click()
+    await selectMethod(page, "CmdSetIconNTitle")
     await button("JSON").click()
     const json = input("Message fields")
     await json.fill(
@@ -1135,7 +1605,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
   })
 
   it("rejects reserved plain fields and retains only the 20 newest exchanges", async () => {
-    await button("Plain").click()
+    await selectMethod(page, "CmdSetIconNTitle")
     await button("JSON").click()
     const json = input("Message fields")
     for (const key of ["cmd", "frameId", "tabId"]) {
@@ -1173,7 +1643,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       ),
     ).toMatchObject({ sequence: 2 })
     await page.reload()
-    await page.getByText("No requests yet").waitFor()
+    await page.getByRole("region", { name: "Request preview" }).waitFor()
     expect(helper.pairingMessages).toBe(0)
   })
 })

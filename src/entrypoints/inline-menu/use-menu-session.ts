@@ -9,7 +9,7 @@ import { VAULTS_CHANGED_KEY, type VaultView } from "@/background/api"
 import { openConnectPasswords } from "@/components/keyward/connect-passwords"
 import { errorMessage } from "@/components/keyward/errors"
 import { callOverlay } from "@/components/keyward/overlay-frame"
-import { onVaultLock } from "@/lib/popup-session"
+import { onCodeChange, onVaultLock } from "@/lib/popup-session"
 import type { MenuState } from "./menu-view"
 
 /** Keeps the menu and its filter in place while the popup pairs or unlocks a vault. */
@@ -55,6 +55,7 @@ export function useMenuSession(showNotice: (message: string | null) => void) {
         loader.emailChanged()
     }
     browser.storage.onChanged.addListener(refresh)
+    const stopCodes = onCodeChange(loader.codesChanged)
     const stop = onVaultLock(() => {
       loader.cancel()
       setState(null)
@@ -62,6 +63,7 @@ export function useMenuSession(showNotice: (message: string | null) => void) {
     })
     return () => {
       loader.cancel()
+      stopCodes()
       stop()
       browser.storage.onChanged.removeListener(refresh)
     }
@@ -93,6 +95,7 @@ function menuLoader(
   let revision = 0
   let hasSuggestion = false
   let emailField = false
+  let codeMenu = false
   const cancel = () => {
     closed = true
   }
@@ -123,6 +126,11 @@ function menuLoader(
         next = { ...next, ...suggestionOf(fresh) }
       }
       emailField = next.signupField === "email"
+      codeMenu =
+        next.kind === "code" &&
+        next.vaults.some(
+          (vault) => vault.kind === "apple" && vault.status === "ready",
+        )
       hasSuggestion = !!(next.suggestion || next.signupField)
       setState(next)
       if (vaultId) afterConnected()
@@ -168,6 +176,9 @@ function menuLoader(
     cancel,
     load,
     settingsChanged,
+    codesChanged: () => {
+      if (codeMenu) void load()
+    },
     emailChanged: () => {
       if (emailField) settingsChanged()
     },

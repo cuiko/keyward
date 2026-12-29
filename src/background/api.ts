@@ -1,7 +1,7 @@
-import { sendRequest } from "@/lib/messaging"
+import { createRequestClient } from "@/lib/messaging"
 import { panelWindowId } from "@/lib/side-panel"
 import type { AccountApi } from "./api/accounts"
-import type { ContentApi, ContentMessage } from "./api/content"
+import type { ContentApi } from "./api/content"
 import type { GeneratorApi } from "./api/generator"
 import type { ItemApi } from "./api/items"
 import type { OverlayApi } from "./api/overlays"
@@ -11,11 +11,19 @@ export type {
   CrossVaultConflict,
   CrossVaultConflictEntry,
 } from "@/lib/providers/audit"
-export type {
-  ContentConfig,
-  ContentMessage,
-  FieldInfo,
-  FieldKind,
+export {
+  CONTENT_MESSAGE,
+  type ContentConfig,
+  type ContentHandlers,
+  type ContentMessage,
+  type ContentMethod,
+  type ContentReply,
+  type ContentResult,
+  contentEnvelope,
+  type FieldInfo,
+  type FieldKind,
+  handleContentMessage,
+  isContentMessage,
 } from "./api/content"
 export { type HistoryEntry, historyEntryOf } from "./api/generator"
 export type { PromptState } from "./api/overlays"
@@ -47,14 +55,7 @@ export type BackgroundApi = AccountApi &
  * `unsupported`, or `noResponse` if older still; `isUnsupportedRequest` tells both apart from a
  * failure, so a view can leave the feature out.
  */
-export function callBackground<K extends keyof BackgroundApi & string>(
-  type: K,
-  payload: BackgroundApi[K]["payload"],
-): Promise<BackgroundApi[K]["result"]> {
-  return sendRequest<BackgroundApi, K>(type, payload, panelWindowId)
-}
-
-export const CONTENT_MESSAGE = "keywardContent"
+export const callBackground = createRequestClient<BackgroundApi>(panelWindowId)
 
 /**
  * A storage.local key whose value changes when vaults become ready or locked or their items
@@ -79,14 +80,3 @@ export const HTTP_AUTH_PORT = "http-auth"
  * when it closes without a choice, the request is cancelled cleanly.
  */
 export const PASSKEY_PORT = "passkey-prompt"
-
-export function isContentMessage(
-  message: unknown,
-): message is { [CONTENT_MESSAGE]: 1 } & ContentMessage {
-  return (
-    typeof message === "object" &&
-    message !== null &&
-    CONTENT_MESSAGE in message &&
-    message[CONTENT_MESSAGE] === 1
-  )
-}

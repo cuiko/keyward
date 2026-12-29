@@ -33,7 +33,11 @@ export function appleHandlers(apple: AppleProvider) {
         if (!page || page.href !== url || !apple.helper.paired) return []
         const { vaults } = siteSettingsFor(await getSettings(), page.hostname)
         if (vaults && !vaults.includes(APPLE_VAULT_ID)) return []
-        return apple.api.listCodes(page, [])
+        const options =
+          __KEYWARD_DEBUG__ && sender.activityId !== undefined
+            ? { trace: { id: sender.activityId, result: {} } }
+            : undefined
+        return apple.api.listCodes(page, [], options)
       },
     },
     "apple.state": {

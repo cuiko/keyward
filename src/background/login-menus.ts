@@ -187,7 +187,7 @@ export class LoginMenus {
       return
     }
     if (menuItemId === COPY_IDENTIFIER_ID) {
-      const identifier = await sendToFrame<string | null>(tabId, frameId, {
+      const identifier = await sendToFrame(tabId, frameId, {
         type: "elementIdentifier",
       }).catch(() => null)
       if (identifier) await copyText(identifier, false)

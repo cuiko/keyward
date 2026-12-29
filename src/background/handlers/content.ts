@@ -98,7 +98,9 @@ export function contentHandlers(
       allow: ["contentScript"],
       handle: async ({ token }, sender) => {
         const { tabId, frameId } = tabFrame(sender)
-        await menuSessions.dismiss(tabId, frameId, token)
+        const dismissed = await menuSessions.dismiss(tabId, frameId, token)
+        if (__KEYWARD_DEBUG__ && sender.activityId !== undefined)
+          sender.menuDismissed = dismissed
         return null
       },
     },

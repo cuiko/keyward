@@ -38,9 +38,10 @@ function makeProviders(configs: MockVaultConfig[]) {
     save: vi.fn<
       (vaultId: string, login: NewLogin, attempt?: string) => Promise<void>
     >(async () => {}),
-    update: vi.fn<
-      (vaultId: string, loginId: string, login: NewLogin) => Promise<string>
-    >(async (_vaultId, loginId) => loginId),
+    update: vi.fn<VaultProvider["update"]>(async (_vaultId, loginId) => ({
+      loginId,
+      confirmed: true,
+    })),
     remove: vi.fn<(vaultId: string, itemId: string) => Promise<void>>(
       async () => {},
     ),
@@ -428,6 +429,30 @@ describe("transferLogin", () => {
       originalKept: true,
     })
     expect(calls.save).toHaveBeenCalledOnce()
+  })
+
+  it("reports an unverified update without claiming a copy or deleting the source", async () => {
+    const { providers, calls } = makeProviders([
+      { info: personalBw },
+      {
+        info: appleInfo,
+        existing: { loginId: "existing", samePassword: undefined },
+      },
+    ])
+    calls.update.mockResolvedValueOnce({
+      loginId: "existing",
+      confirmed: false,
+    })
+    const result = await transferLogin(providers, {
+      sourceVaultId: personalBw.id,
+      loginId: "sample",
+      targetVaultId: appleInfo.id,
+      conflict: "update",
+      move: false,
+      folderId: null,
+    })
+    expect(result).toEqual({ outcome: "unconfirmed", moved: false })
+    expect(calls.remove).not.toHaveBeenCalled()
   })
 
   it("updates an existing Bitwarden login when conflict is update", async () => {

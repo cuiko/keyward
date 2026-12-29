@@ -10,7 +10,11 @@ import { rememberFill } from "./filled-logins"
 import { MAX_PASSWORD_LENGTH } from "./limits"
 import { refreshLockedPrompts, unlockAndSavePrompt } from "./locked-save"
 import { type PromptSession, promptSessions } from "./overlays"
-import { forgetGenerated, rememberGenerated } from "./recent-generated"
+import {
+  forgetGenerated,
+  recallGenerated,
+  rememberGenerated,
+} from "./recent-generated"
 import { rememberUsername } from "./recent-usernames"
 import {
   confirmPrompt,
@@ -957,6 +961,30 @@ describe("Phase 2 save & update matrix, editable prompt, locked deferral and gen
       password: "GenPass!234",
     })
   })
+
+  it.each([true, false])(
+    "clears a generated password only after a confirmed update (confirmed %s)",
+    async (confirmed) => {
+      const page = new URL("https://accounts.example.com/login")
+      await rememberGenerated(TAB, "example.com", page, login.password, true)
+      const { providers } = fakeProviders([
+        {
+          info: appleVault,
+          existing: { loginId: "sample", samePassword: undefined },
+        },
+      ])
+      vi.spyOn(
+        providers.providerOf(appleVault.id),
+        "update",
+      ).mockResolvedValueOnce({ loginId: "sample", confirmed })
+      await onSubmitted(providers, TAB, 0, { ...login, newPassword: true })
+      await confirmPrompt(providers, await pendingPrompt(), appleVault.id)
+      expect(await promptSessions.get(TAB)).toBeNull()
+      expect((await recallGenerated(TAB, "example.com"))?.password).toBe(
+        confirmed ? undefined : login.password,
+      )
+    },
+  )
 
   it("collects every matched vault on password change and updates Bitwarden before Apple", async () => {
     const order: string[] = []

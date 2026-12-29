@@ -1,8 +1,37 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createForwardedAlias } from "./email-forwarding"
+import {
+  DEFAULT_BASE_URLS,
+  FORWARDING_SERVICES,
+  isForwardingService,
+  needsForwardingDomain,
+  SERVICE_NAMES,
+} from "./email-forwarding"
+import { createForwardedAlias } from "./email-forwarding-api"
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+it("keeps the service order and settings requirements aligned with display names", () => {
+  expect(SERVICE_NAMES).toEqual([
+    ["simplelogin", "SimpleLogin"],
+    ["addyio", "Addy.io"],
+    ["fastmail", "Fastmail Masked Email"],
+    ["firefoxRelay", "Firefox Relay"],
+    ["duckduckgo", "DuckDuckGo Email Protection"],
+    ["forwardEmail", "ForwardEmail"],
+  ])
+  expect(FORWARDING_SERVICES).toEqual(SERVICE_NAMES.map(([id]) => id))
+  expect(FORWARDING_SERVICES.filter(needsForwardingDomain)).toEqual([
+    "addyio",
+    "forwardEmail",
+  ])
+  expect(DEFAULT_BASE_URLS).toEqual({
+    simplelogin: "https://app.simplelogin.io",
+    addyio: "https://app.addy.io",
+  })
+  expect(isForwardingService("constructor")).toBe(false)
+  expect(isForwardingService(["addyio"])).toBe(false)
 })
 
 describe("email forwarding aliases", () => {
@@ -35,11 +64,31 @@ describe("email forwarding aliases", () => {
     expect(request).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
+        method: "POST",
+        headers: { Authorization: "Bearer test-key" },
+        cache: "no-store",
+        credentials: "omit",
         redirect: "error",
         signal: expect.any(AbortSignal),
       }),
     )
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).not.toHaveProperty("body")
   })
+
+  it("reports interrupted response reads as network errors without retrying", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(new Error("interrupted"))
+      },
+    })
+    const request = vi.fn(async () => new Response(stream))
+    vi.stubGlobal("fetch", request)
+    await expect(
+      createForwardedAlias({ service: "duckduckgo", apiKey: "sample" }),
+    ).rejects.toMatchObject({ code: "network" })
+    expect(request).toHaveBeenCalledOnce()
+  })
+
   it("does not retry after a timeout", async () => {
     const controller = new AbortController()
     const timeout = vi
@@ -54,6 +103,7 @@ describe("email forwarding aliases", () => {
       await expect(
         createForwardedAlias({ service: "duckduckgo", apiKey: "test-key" }),
       ).rejects.toMatchObject({ code: "alias.timeout" })
+      expect(timeout).toHaveBeenCalledWith(15_000)
       expect(request).toHaveBeenCalledOnce()
     } finally {
       timeout.mockRestore()
@@ -131,6 +181,38 @@ describe("email forwarding aliases", () => {
     })
     expect(alias).toBe("masked.xyz@fastmail.com")
     expect(fetchMock).toHaveBeenCalledTimes(2)
+    const [session, create] = vi.mocked(fetch).mock.calls
+    expect(session).toEqual([
+      "https://api.fastmail.com/jmap/session",
+      expect.objectContaining({
+        method: "GET",
+        headers: {
+          Authorization: "Bearer fm-token",
+          "Content-Type": "application/json",
+        },
+      }),
+    ])
+    expect(session?.[1]).not.toHaveProperty("body")
+    expect(create?.[0]).toBe("https://api.fastmail.com/jmap/api/")
+    expect(create?.[1]?.method).toBe("POST")
+    expect(JSON.parse(String(create?.[1]?.body))).toMatchObject({
+      methodCalls: [
+        [
+          "MaskedEmail/set",
+          {
+            accountId: "u123",
+            create: {
+              "keyward-alias": {
+                state: "enabled",
+                forDomain: "news.example",
+                description: "Generated for news.example",
+              },
+            },
+          },
+          "0",
+        ],
+      ],
+    })
   })
 
   it("creates aliases via Firefox Relay, DuckDuckGo, and ForwardEmail", async () => {

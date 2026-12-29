@@ -102,9 +102,12 @@ export default defineConfig({
     plugins: [
       // Tailwind scans source files even when Vite drops their JS from a release.
       !debugBuild && {
-        name: "keyward-release-styles",
+        name: "keyward-release-options",
         enforce: "pre",
         transform(css, id) {
+          // Exclude the entire debug import graph, including CSS and library side effects.
+          if (id.endsWith("/src/entrypoints/options/debug/pages.ts"))
+            return "export const debugPages = []"
           if (!id.endsWith("/src/assets/tailwind.css")) return
           return `${css}
             @source not "../entrypoints/options/debug";
@@ -138,8 +141,8 @@ export default defineConfig({
         },
       }
     },
-    "build:done": async (wxt) => {
-      if (forStore) await writeNotices(wxt.config.outDir)
+    "build:done": async (wxt, output) => {
+      if (forStore) await writeNotices(wxt.config.outDir, output)
     },
   },
 })

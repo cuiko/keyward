@@ -9,37 +9,45 @@ interface Announcement {
   text: string
 }
 
-let current: Announcement | null = null
-let lastText: string | null = null
-let clearTimer: ReturnType<typeof setTimeout> | undefined
-const listeners = new Set<() => void>()
+class AnnouncementStore {
+  private current: Announcement | null = null
+  private lastText: string | null = null
+  private clearTimer?: ReturnType<typeof setTimeout>
+  private readonly listeners = new Set<() => void>()
 
-function publish(next: Announcement | null): void {
-  current = next
-  for (const listener of listeners) listener()
+  private publish(next: Announcement | null) {
+    this.current = next
+    for (const listener of this.listeners) listener()
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  getSnapshot = () => this.current
+
+  /** Ask the screen reader to read a short message, even if it repeats the last one. */
+  announce = (text: string): void => {
+    this.lastText = text
+    this.publish({ id: (this.current?.id ?? 0) + 1, text })
+    clearTimeout(this.clearTimer)
+    this.clearTimer = setTimeout(() => this.publish(null), ANNOUNCEMENT_MS)
+  }
+
+  /** The last message remains available after the live region clears. */
+  lastAnnouncement = () => this.lastText
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
-
-/** Has a screen reader read out a short message, such as that a copy went through. */
-export function announce(text: string): void {
-  lastText = text
-  publish({ id: (current?.id ?? 0) + 1, text })
-  clearTimeout(clearTimer)
-  clearTimer = setTimeout(() => publish(null), ANNOUNCEMENT_MS)
-}
-
-/** The text `announce` last had read out on this page; null before the first. */
-export function lastAnnouncement(): string | null {
-  return lastText
-}
+const announcements = new AnnouncementStore()
+export const { announce, lastAnnouncement } = announcements
 
 /** The hidden region that `announce` writes to; a page that announces renders it once. */
 export function Announcer() {
-  const announcement = useSyncExternalStore(subscribe, () => current)
+  const announcement = useSyncExternalStore(
+    announcements.subscribe,
+    announcements.getSnapshot,
+  )
   return (
     <div role="status" aria-live="polite" className="sr-only">
       {announcement && <span key={announcement.id}>{announcement.text}</span>}

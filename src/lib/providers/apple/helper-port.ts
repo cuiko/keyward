@@ -1,6 +1,14 @@
+import { localActivity } from "@/lib/activity-details"
+import { diagnostics } from "@/lib/diagnostics"
 import { isRecord } from "@/lib/guards"
+import { isHostName } from "@/lib/site"
 import { VaultError } from "../types"
-import { Cmd } from "./protocol"
+import {
+  Cmd,
+  type HelperNotification,
+  isHelperNotification,
+  QueryStatus,
+} from "./protocol"
 
 /**
  * The host that scripts/setup.sh registers for Keyward. It starts the same helper as
@@ -16,7 +24,7 @@ export interface HelperMessage {
 
 /** What the port reports besides the replies its requests wait for. */
 export interface HelperPortEvents {
-  onUnsolicited: (message: HelperMessage) => void
+  onNotification: (command: HelperNotification) => void
   onDisconnect: (reason: string | undefined) => void
 }
 
@@ -128,6 +136,18 @@ export function checkHelper(timeoutMs: number): Promise<HelperCheck> {
 export class SupersededError extends Error {}
 
 export interface RequestOptions {
+  /** Debug metadata only. Never included in a native message. */
+  parentId?: number
+  /** Per encrypted exchange. The session reports the outcome only after reading its reply. */
+  queryActivity?: {
+    finish?: (queryStatus?: number, entries?: number) => void
+  }
+  stats?: {
+    action?: number
+    hasUsername?: boolean
+    frames?: number
+    hasUrl?: boolean
+  }
   /** null waits without limit, for replies that follow a system prompt. */
   timeoutMs: number | null
   /** The command number of the reply when it differs from the request's. */
@@ -144,6 +164,34 @@ export interface RequestOptions {
   newestOnly?: boolean
   /** Stop waiting without ending the shared native connection. */
   signal?: AbortSignal
+}
+
+/** Use protocol constants even for custom requests with a caller-supplied query name. */
+function appleOperation(cmd: number, source: "background" | "helper") {
+  const operation = Object.entries(Cmd).find(([, code]) => code === cmd)?.[0]
+  return {
+    channel: "apple" as const,
+    source,
+    operation: operation ?? "Custom",
+    cmd,
+  }
+}
+
+function queryOutcome(queryStatus?: number, entries?: number) {
+  if (queryStatus === undefined || !Number.isSafeInteger(queryStatus))
+    return { status: "error", error: "invalidResponse" } as const
+  const result = { queryStatus }
+  if (queryStatus === QueryStatus.InvalidSession)
+    return { status: "error", error: "locked", result } as const
+  if (
+    queryStatus !== QueryStatus.Success &&
+    queryStatus !== QueryStatus.NoResults
+  )
+    return { status: "error", error: "apple.query", result } as const
+  return {
+    status: "ok",
+    result: { ...result, ...(entries !== undefined && { entries }) },
+  } as const
 }
 
 /**
@@ -169,9 +217,9 @@ export class HelperPort {
     if (this.port) return
     const port = browser.runtime.connectNative(HOST_NAME)
     this.port = port
-    port.onMessage.addListener((message: HelperMessage) =>
-      this.dispatch(message),
-    )
+    port.onMessage.addListener((message: HelperMessage) => {
+      if (this.port === port) this.dispatch(message)
+    })
     port.onDisconnect.addListener(() => {
       const reason = browser.runtime.lastError?.message
       if (this.port !== port) return
@@ -199,6 +247,22 @@ export class HelperPort {
   }
 
   post(message: HelperMessage): void {
+    if (!__KEYWARD_DEBUG__ || !diagnostics) {
+      this.send(message)
+      return
+    }
+    const span = diagnostics.begin(appleOperation(message.cmd, "background"))
+    try {
+      this.send(message)
+      span?.finish({ status: "ok" })
+    } catch (error) {
+      span?.finish({ status: "error", error: "disconnected" })
+      throw error
+    }
+  }
+
+  /** A request and a one-way post each record their own outcome. */
+  private send(message: HelperMessage): void {
     if (!this.port)
       throw new HelperDisconnectedError(
         "Apple Passwords helper is not connected",
@@ -218,8 +282,35 @@ export class HelperPort {
     options: RequestOptions,
   ): Promise<HelperMessage> {
     const { signal } = options
-    if (signal?.aborted) return Promise.reject(signal.reason)
     const replyCmd = options.replyCmd ?? message.cmd
+    const url =
+      __KEYWARD_DEBUG__ &&
+      options.queryActivity &&
+      message.cmd === Cmd.GetLoginNamesForUrl &&
+      typeof message.url === "string" &&
+      isHostName(message.url)
+        ? localActivity.host(message.url)
+        : undefined
+    const span = __KEYWARD_DEBUG__
+      ? diagnostics?.begin({
+          ...appleOperation(message.cmd, "background"),
+          replyCmd,
+          ...(options.parentId !== undefined && { parentId: options.parentId }),
+          params: {
+            ...options.stats,
+            ...(url && { url }),
+            tagged: !!options.tagged,
+            newestOnly: !!options.newestOnly,
+            hasTimeout: options.timeoutMs !== null,
+            ...(options.timeoutMs !== null && { timeoutMs: options.timeoutMs }),
+          },
+        })
+      : undefined
+    if (signal?.aborted) {
+      if (__KEYWARD_DEBUG__)
+        span?.finish({ status: "cancelled", error: "cancelled" })
+      return Promise.reject(signal.reason)
+    }
     const newestOnly = Boolean(options.newestOnly)
     if (newestOnly) {
       for (const earlier of this.waiters) {
@@ -239,6 +330,29 @@ export class HelperPort {
         reject,
         timer: undefined,
       }
+      if (__KEYWARD_DEBUG__ && span) {
+        const query = options.queryActivity
+        waiter.resolve = (reply) => {
+          if (query) {
+            const listing = message.cmd === Cmd.GetLoginNamesForUrl
+            query.finish = (status, entries) =>
+              span.finish(queryOutcome(status, listing ? entries : undefined))
+          } else span.finish({ status: "ok" })
+          resolve(reply)
+        }
+        waiter.reject = (error) => {
+          if (signal?.aborted)
+            span.finish({ status: "cancelled", error: "cancelled" })
+          else if (error instanceof SupersededError)
+            span.finish({ status: "cancelled", error: "superseded" })
+          else if (error instanceof HelperTimeoutError)
+            span.finish({ status: "error", error: "timeout" })
+          else if (error instanceof HelperDisconnectedError)
+            span.finish({ status: "error", error: "disconnected" })
+          else span.finish({ status: "error", error: "failed" })
+          reject(error)
+        }
+      }
       if (options.timeoutMs !== null) {
         waiter.timer = setTimeout(() => {
           this.settle(waiter).reject(
@@ -256,7 +370,7 @@ export class HelperPort {
       this.waiters.add(waiter)
       try {
         // Apple's extension sends a tab ID with every frame ID, so this request carries one too.
-        this.post(
+        this.send(
           tag === undefined ? message : { ...message, tabId: 0, frameId: tag },
         )
       } catch (error) {
@@ -276,18 +390,26 @@ export class HelperPort {
   }
 
   private dispatch(message: HelperMessage): void {
-    const tag =
-      typeof message.frameId === "number" ? message.frameId : undefined
+    // Never satisfy a pending query with a push event, even if replyCmd was overridden.
+    if (isHelperNotification(message.cmd)) {
+      if (__KEYWARD_DEBUG__)
+        diagnostics?.event(appleOperation(message.cmd, "helper"))
+      this.listeners.onNotification(message.cmd)
+      return
+    }
+    const { cmd, frameId } = message
+    let fallback: Waiter | undefined
     for (const waiter of this.waiters) {
-      const answers =
-        waiter.replyCmd === message.cmd &&
-        (tag === undefined || waiter.tag === undefined || waiter.tag === tag)
-      if (answers) {
+      if (waiter.replyCmd !== cmd) continue
+      if (typeof frameId !== "number" || waiter.tag === frameId) {
         this.settle(waiter).resolve(message)
         return
       }
+      // Prefer a matching frame ID over an untagged request for the same command.
+      if (waiter.tag === undefined) fallback ??= waiter
     }
-    this.listeners.onUnsolicited(message)
+    if (fallback) this.settle(fallback).resolve(message)
+    // A reply to a cancelled, timed-out or replaced request is discarded.
   }
 
   private failAll(error: Error): void {

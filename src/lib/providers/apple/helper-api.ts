@@ -1,120 +1,42 @@
-import { serialQueue } from "@/lib/serial-queue"
 import { isHostName } from "@/lib/site"
 import { VaultError } from "../types"
+import {
+  HelperListings,
+  type ListingOptions,
+  type SiteListing,
+} from "./helper-listings"
 import type { HelperSession } from "./helper-session"
+import { type CodeEntry, codeEntryOf, passwordIn, TOTP_SOURCE } from "./listing"
 import {
-  type CodeEntry,
-  codeEntryOf,
-  type Entry,
-  entryOf,
-  passwordIn,
-  TOTP_SOURCE,
-} from "./listing"
-import {
-  Cmd,
-  entriesOf,
-  isLoginEntry,
-  isNeverSavedEntry,
-  QueryStatus,
-} from "./protocol"
-import {
-  getLoginNamesForUrl,
-  getOneTimeCode,
-  getOneTimeCodes,
-  getPasswordForLoginName,
-  getSiteStatus,
+  type CommandSession,
+  HelperCommands,
   type LoginFields,
-  setPasswordForLogin,
 } from "./protocol-commands"
+import { entriesOf } from "./protocol-replies"
 
-/**
- * How long a listing still tells which logins belong to a page. A login is chosen from a list the
- * helper gave moments ago, and asking for it again would only hold up the Touch ID prompt.
- */
-const RECENT_LISTING_MS = 60_000
+export type { ListingOptions, SiteListing } from "./helper-listings"
 
 /** The parts of the session the commands run in. */
-export type HelperApiSession = Pick<
-  HelperSession,
-  | "ask"
-  | "query"
-  | "post"
-  | "ensureConnected"
-  | "capabilities"
-  | "paired"
-  | "onChange"
-  | "onCodesChanged"
->
+export type HelperApiSession = CommandSession &
+  Pick<
+    HelperSession,
+    | "ensureConnected"
+    | "capabilities"
+    | "paired"
+    | "onChange"
+    | "onCodesChanged"
+  >
 
-export interface ListingOptions {
-  /** Takes the reply of the last minute, if there is one, to check a login it may have offered. */
-  recent?: boolean
-}
-
-type Reply = Record<string, unknown>
-
-interface SentListing {
-  reply: Promise<Reply>
-  /** When the reply came; null while it is on its way. */
-  answeredAt: number | null
-}
-
-function isRecent({ answeredAt }: SentListing): boolean {
-  return answeredAt !== null && Date.now() - answeredAt < RECENT_LISTING_MS
-}
-
-/** What the helper lists for a host. */
-export interface SiteListing {
-  logins: Entry[]
-  /** Whether the user chose in the Passwords app never to save passwords for the site. */
-  neverSaved: boolean
-}
-
-/**
- * The commands of Apple's Passwords helper, one method each. Connecting and pairing belong to
- * `HelperSession`, which the queries run in; which logins belong to a page is `AppleProvider`'s.
- */
+/** Adapts command replies to logins and codes. AppleProvider decides which belong to a page. */
 export class HelperApi {
-  /**
-   * Apple's extension does not rely on the helper echoing the frame ID of a code listing, so code
-   * listings go one at a time.
-   */
-  private readonly codeListings = serialQueue()
-  /** The latest listings, by what each asks for. */
-  private readonly listings = new Map<string, SentListing>()
+  private readonly commands: HelperCommands
+  private readonly listings: HelperListings
 
   constructor(private readonly session: HelperApiSession) {
+    this.commands = new HelperCommands(session)
+    this.listings = new HelperListings(this.commands)
     session.onChange(() => this.listings.clear())
     session.onCodesChanged(() => this.listings.clear())
-  }
-
-  /**
-   * Sends a listing, or shares the reply of the same one on its way: a page's code field, its menu
-   * and the toolbar ask for the page's codes at once when pairing ends.
-   */
-  private list(
-    request: string,
-    { recent = false }: ListingOptions,
-    send: () => Promise<Reply>,
-  ): Promise<Reply> {
-    const latest = this.listings.get(request)
-    if (latest?.answeredAt === null || (recent && latest && isRecent(latest)))
-      return latest.reply
-    for (const [name, listing] of this.listings)
-      if (listing.answeredAt !== null && !isRecent(listing))
-        this.listings.delete(name)
-    const listing: SentListing = { reply: send(), answeredAt: null }
-    this.listings.set(request, listing)
-    listing.reply.then(
-      () => {
-        listing.answeredAt = Date.now()
-      },
-      () => {
-        if (this.listings.get(request) === listing)
-          this.listings.delete(request)
-      },
-    )
-    return listing.reply
   }
 
   /**
@@ -123,7 +45,7 @@ export class HelperApi {
    */
   async keepsLogins(host: string): Promise<boolean> {
     if (!isHostName(host)) return false
-    const reply = await getSiteStatus(this.session, host)
+    const reply = await this.commands.getSiteStatus(host)
     return reply.payload === "RememberLoginAndPassword"
   }
 
@@ -134,23 +56,16 @@ export class HelperApi {
   ): Promise<SiteListing> {
     // The helper has crashed on a request with an empty URL, which also ends the session.
     if (!isHostName(host)) return { logins: [], neverSaved: false }
-    const reply = await this.list(`logins ${host}`, options, () =>
-      getLoginNamesForUrl(this.session, host),
-    )
-    const entries = listedEntries(reply)
-    return {
-      logins: entries.filter(isLoginEntry).map((entry) => entryOf(entry, host)),
-      neverSaved: entries.some(isNeverSavedEntry),
-    }
+    return this.listings.listLogins(host, options)
   }
 
   /**
-   * Command 5: a login's password, or null when it has none, as a login with only a passkey. macOS
+   * Command 5: a login's password, or null when the helper returned no password. macOS
    * asks for Touch ID first; with the prompt dismissed the helper never answers, so this waits
    * without a timeout and a newer read replaces it.
    */
   async readPassword(site: string, username: string): Promise<string | null> {
-    const reply = await getPasswordForLoginName(this.session, site, username)
+    const reply = await this.commands.getPasswordForLoginName(site, username)
     const password = passwordIn(reply, username, site)
     if (password === undefined)
       throw new VaultError(
@@ -162,8 +77,7 @@ export class HelperApi {
 
   /**
    * Command 6: adds a login for a host, or gives the host's login with this username the new
-   * password. macOS asks the user to confirm either, and asks nothing and changes nothing when the
-   * password is the one saved.
+   * password. An empty username asks macOS to collect the name in its confirmation prompt.
    */
   async saveLogin(
     host: string,
@@ -171,14 +85,6 @@ export class HelperApi {
     password: string,
   ): Promise<void> {
     await this.offerLogin({ NURL: host, NUSR: username, NPWD: password })
-  }
-
-  /** Command 6 without a username: macOS asks the user for one before it adds the login. */
-  async saveLoginAskingForUsername(
-    host: string,
-    password: string,
-  ): Promise<void> {
-    await this.offerLogin({ NURL: host, NUSR: "", NPWD: password })
   }
 
   /**
@@ -208,7 +114,7 @@ export class HelperApi {
    */
   private async offerLogin(fields: LoginFields): Promise<void> {
     try {
-      await setPasswordForLogin(this.session, fields)
+      await this.commands.setPasswordForLogin(fields)
     } finally {
       // A listing sent before the user chose cannot tell whether the login was stored.
       this.listings.clear()
@@ -227,16 +133,9 @@ export class HelperApi {
   ): Promise<CodeEntry[]> {
     await this.session.ensureConnected()
     const canList =
-      this.session.capabilities?.canFillOneTimeCodes &&
-      isHostName(page.hostname)
+      this.session.capabilities?.canFillCodes && isHostName(page.hostname)
     if (!canList) return []
-    const frameURLs = [page.href, ...enclosingFrames]
-    const reply = await this.list(`codes ${frameURLs.join(" ")}`, options, () =>
-      this.codeListings(() => getOneTimeCodes(this.session, frameURLs)),
-    )
-    return listedEntries(reply)
-      .filter((entry) => entry.source === TOTP_SOURCE)
-      .map((entry) => codeEntryOf(entry, page.hostname))
+    return this.listings.listCodes(page, enclosingFrames, options)
   }
 
   /**
@@ -248,8 +147,7 @@ export class HelperApi {
     enclosingFrames: string[],
     entry: CodeEntry,
   ): Promise<string> {
-    const reply = await getOneTimeCode(
-      this.session,
+    const reply = await this.commands.getOneTimeCode(
       [page.href, ...enclosingFrames],
       entry.username,
     )
@@ -270,7 +168,7 @@ export class HelperApi {
   /** Command 13: opens the Passwords app. */
   async openApp(): Promise<void> {
     await this.session.ensureConnected()
-    this.session.post({ cmd: Cmd.LaunchPasswordsApp })
+    this.commands.launchPasswordsApp()
   }
 
   /** Command 13: opens the Passwords app with a search for a site's logins. */
@@ -278,8 +176,7 @@ export class HelperApi {
     if (!isHostName(site))
       throw new VaultError("Not a web address", "invalidSite")
     await this.session.ensureConnected()
-    this.session.post({
-      cmd: Cmd.LaunchPasswordsApp,
+    this.commands.launchPasswordsApp({
       searchQueryURL: `https://${site}`,
     })
   }
@@ -287,7 +184,7 @@ export class HelperApi {
   /** Command 13: opens the Passwords app's form for a new password, with the site filled in. */
   async openNewPasswordForm(site: string): Promise<void> {
     await this.session.ensureConnected()
-    if (!this.session.capabilities?.canOpenPasswordsAppToNewPasswordSheet) {
+    if (!this.session.capabilities?.canOpenNewPasswordForm) {
       throw new VaultError(
         "This Passwords app cannot open its new password form",
         "apple.unsupported",
@@ -295,8 +192,7 @@ export class HelperApi {
     }
     if (!isHostName(site))
       throw new VaultError("Not a web address", "invalidSite")
-    this.session.post({
-      cmd: Cmd.LaunchPasswordsApp,
+    this.commands.launchPasswordsApp({
       newPasswordWithSuggestedURL: `https://${site}`,
     })
   }
@@ -306,17 +202,11 @@ export class HelperApi {
    * Mac which login of the site gets it.
    */
   async openCodeSetup(host: string, uri: string): Promise<void> {
-    if (!this.session.paired || !this.session.capabilities?.scanForOTPURI)
+    if (!this.session.paired || !this.session.capabilities?.canSetUpCodes)
       throw new VaultError("Apple Passwords cannot set up codes now", "locked")
-    this.session.post({
-      cmd: Cmd.LaunchPasswordsApp,
+    this.commands.launchPasswordsApp({
       setUpTOTPPageURL: host,
       setUpTOTPURI: uri,
     })
   }
-}
-
-/** The entries of a listing reply; one with no results has none. */
-function listedEntries(reply: Reply): Record<string, unknown>[] {
-  return reply.STATUS === QueryStatus.NoResults ? [] : entriesOf(reply)
 }

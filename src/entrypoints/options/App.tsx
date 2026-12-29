@@ -1,12 +1,11 @@
 import {
-  BugIcon,
   ChevronLeftIcon,
   GlobeIcon,
   MailIcon,
   SlidersHorizontalIcon,
   VaultIcon,
 } from "lucide-react"
-import { lazy, Suspense, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import keywardIcon from "@/assets/icon.svg"
 import { Announcer } from "@/components/keyward/announcer"
 import { useAppearance } from "@/components/keyward/appearance"
@@ -14,14 +13,14 @@ import { ChoiceSelect } from "@/components/keyward/choice-select"
 import { hasOpenPopupLayer } from "@/components/keyward/open-layer"
 import { usePasswordsAvailability } from "@/components/keyward/passwords-setup"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Toaster } from "@/components/ui/toast"
 import { t } from "@/lib/i18n"
 import { CLOSE_PANEL_SETTINGS } from "@/lib/side-panel"
 import { cn } from "@/lib/utils"
+import { debugPages } from "./debug/pages"
 import { EmailPage } from "./email-page"
 import { GeneralPage } from "./general-page"
-import { currentHash, debugTitle, inPanel, navigate } from "./navigation"
+import { currentHash, inPanel, navigate } from "./navigation"
 import { OnboardPage } from "./onboard-page"
 import { SiteFiles } from "./site-files"
 import { SitesPage } from "./sites-page"
@@ -52,17 +51,7 @@ const PAGES = [
     Icon: GlobeIcon,
     Page: SitesPage,
   },
-  ...(__KEYWARD_DEBUG__
-    ? ([
-        {
-          hash: "debug",
-          title: debugTitle,
-          wide: true,
-          Icon: BugIcon,
-          Page: lazy(() => import("./debug-protocol-page")),
-        },
-      ] as const)
-    : []),
+  ...debugPages,
 ] as const
 
 export function App() {
@@ -224,9 +213,7 @@ function Settings({ hash }: { hash: string }) {
             "wide" in page ? "max-w-[1440px]" : "max-w-[720px]",
           )}
         >
-          <Suspense fallback={<Skeleton className="h-16 w-full rounded-xl" />}>
-            {content}
-          </Suspense>
+          {content}
         </div>
       </main>
     </div>

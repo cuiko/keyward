@@ -1,3 +1,4 @@
+import { dequal } from "dequal/lite"
 import { storage } from "wxt/utils/storage"
 import { appendsCode } from "./appended-code"
 import {
@@ -7,7 +8,7 @@ import {
   needsSymbols,
   passwordPreferences,
 } from "./generator"
-import { isRecord } from "./guards"
+import { isBoolean, isRecord } from "./guards"
 import type { HintPosition } from "./login-method"
 import {
   fieldRules,
@@ -213,10 +214,6 @@ type GeneralKey = Exclude<
   "rules" | "sites" | "equivalentDomains"
 >
 type GeneralSettings = Pick<Settings, GeneralKey>
-
-function isBoolean(value: unknown): value is boolean {
-  return typeof value === "boolean"
-}
 
 function orNull<T>(check: (value: unknown) => value is T) {
   return (value: unknown): value is T | null => value === null || check(value)
@@ -428,8 +425,8 @@ export function importedSitePreferences(data: unknown): SitePreferences | null {
   if (!parsed?.rules || !parsed.sites) return null
   const { sites, rules } = parsed
   if (
-    !sameValues(data.settings.sites, sites) ||
-    !sameValues(data.settings.rules, rules)
+    !dequal(data.settings.sites, sites) ||
+    !dequal(data.settings.rules, rules)
   )
     return null
   return {
@@ -437,25 +434,6 @@ export function importedSitePreferences(data: unknown): SitePreferences | null {
     rules,
     ...(parsed.fieldRoles && { fieldRoles: parsed.fieldRoles }),
   }
-}
-
-function sameValues(input: unknown, parsed: unknown): boolean {
-  if (input === parsed) return true
-  if (Array.isArray(input))
-    return (
-      Array.isArray(parsed) &&
-      input.length === parsed.length &&
-      input.every((value, index) => sameValues(value, parsed[index]))
-    )
-  if (!isRecord(input) || !isRecord(parsed)) return false
-  const keys = Object.keys(input)
-  return (
-    keys.length === Object.keys(parsed).length &&
-    keys.every(
-      (key) =>
-        Object.hasOwn(parsed, key) && sameValues(input[key], parsed[key]),
-    )
-  )
 }
 
 /** The contents of a settings file for the given settings. */

@@ -6,6 +6,7 @@ import type { RecordKind, VaultRecord } from "@/lib/vault-record"
  * signed-in Bitwarden account is another.
  */
 
+import type { LookupTrace } from "@/lib/diagnostics"
 import type { ErrorCode } from "@/lib/error-codes"
 import type {
   PasskeyCreateRequest,
@@ -35,6 +36,12 @@ export type VaultStatus =
   | "locked"
   /** Cannot be reached at all, for example when the system helper is missing. */
   | "unavailable"
+
+/** A helper may acknowledge the request without confirming that the password changed. */
+export interface LoginUpdate {
+  loginId: string
+  confirmed: boolean
+}
 
 export interface VaultInfo {
   id: string
@@ -390,6 +397,8 @@ export interface VaultContents {
 export type CodeSetup = "login" | "app"
 
 export interface ListOptions {
+  /** Optional counters for this lookup. Kept out of wire messages. */
+  trace?: LookupTrace
   /**
    * A lookup the user did not ask for, such as the toolbar's count of logins; it does not count as
    * use, so accounts still lock when idle.
@@ -460,7 +469,7 @@ export interface VaultPasskeys {
 export interface VaultProvider {
   readonly webAuthn?: VaultPasskeys
   readonly idleLock?: IdleLock
-  syncAll?(): Promise<void>
+  syncAll?(parentId?: number): Promise<void>
   securityAudit?(): Promise<SecurityAuditReport>
   /** Cancel an unlock if the target locked while another vault was reading its password. */
   unlockCheck?(vaultId: string): () => void
@@ -480,7 +489,11 @@ export interface VaultProvider {
    * Logins and notes matching every word of the query, from the same vault snapshot.
    * A provider that can only look up a site answers a query that is a host name.
    */
-  search(vaultId: string, query: string): Promise<SearchResults>
+  search(
+    vaultId: string,
+    query: string,
+    trace?: LookupTrace,
+  ): Promise<SearchResults>
   /**
    * Whether a vault that is not open keeps logins for the page; only providers that can tell
    * without opening the vault have it.
@@ -622,8 +635,12 @@ export interface VaultProvider {
    * copy.
    */
   save(vaultId: string, login: NewLogin, attempt?: string): Promise<void>
-  /** Changes a login's password, and its username when given; resolves to its ID afterwards. */
-  update(vaultId: string, loginId: string, login: NewLogin): Promise<string>
+  /** Changes a password and optionally the username. The login ID can change on rename. */
+  update(
+    vaultId: string,
+    loginId: string,
+    login: NewLogin,
+  ): Promise<LoginUpdate>
   findExisting(
     vaultId: string,
     page: URL,

@@ -1,5 +1,8 @@
+import { diagnostics } from "@/lib/diagnostics"
+import { isRecord } from "@/lib/guards"
 import { serialQueue } from "@/lib/serial-queue"
 import { VaultError } from "../types"
+import { HelperCapabilities } from "./helper-capabilities"
 import {
   checkHelper,
   type HelperCheck,
@@ -22,18 +25,45 @@ import {
   SRP_WITH_RFC_VERIFICATION,
 } from "./pairing"
 import {
+  Action,
   Cmd,
-  capabilitiesOf,
-  type HelperCapabilities,
+  type HelperNotification,
   QUERY_IDS,
   type QueryCmd,
   QueryStatus,
   SecureSession,
 } from "./protocol"
+import { entriesOf } from "./protocol-replies"
 import { BinaryCodec, SrpClient } from "./srp"
 
 /** How a query waits for its reply. */
-type QueryOptions = Omit<RequestOptions, "tagged">
+type QueryOptions = Omit<RequestOptions, "tagged" | "stats" | "queryActivity">
+
+/** Never pass a query, caller-selected names or field contents to diagnostics. */
+function queryStats(
+  request: { url?: string },
+  body: object,
+): RequestOptions["stats"] {
+  const fields = isRecord(body) ? body : {}
+  const stats: RequestOptions["stats"] = {
+    hasUsername: ["USR", "NUSR", "username"].some((key) =>
+      Object.hasOwn(fields, key),
+    ),
+    hasUrl:
+      Object.hasOwn(request, "url") ||
+      Object.hasOwn(fields, "URL") ||
+      Object.hasOwn(fields, "NURL"),
+  }
+  const { ACT, frameURLs } = fields
+  if (
+    ACT === Action.Search ||
+    ACT === Action.MaybeAdd ||
+    ACT === Action.GhostSearch
+  )
+    stats.action = ACT
+  if (Array.isArray(frameURLs)) stats.frames = frameURLs.length
+  return stats
+}
 
 export type ApplePhase =
   | "disabled"
@@ -82,14 +112,20 @@ export class HelperSession {
   private connecting: Promise<void> | null = null
   private readonly pairingSteps = serialQueue()
   private readonly listeners = new Set<(state: AppleState) => void>()
-  private readonly codeListeners = new Set<() => void>()
+  private readonly notifications = new Set<
+    (command: HelperNotification) => void
+  >()
 
   constructor(
     openPort: (events: HelperPortEvents) => HelperConnection = (events) =>
       new HelperPort(events),
   ) {
     this.port = openPort({
-      onUnsolicited: (message) => this.onUnsolicited(message),
+      onNotification: (command) => {
+        if (command === Cmd.PasswordsDisabled || command === Cmd.ReloginNeeded)
+          this.dropSession(`The helper reported command ${command}`)
+        for (const listener of this.notifications) listener(command)
+      },
       onDisconnect: (reason) => {
         this.forgetHelper()
         if (this.state.phase !== "disabled")
@@ -108,7 +144,17 @@ export class HelperSession {
 
   /** Calls `listener` when the helper says the verification codes it offers have changed. */
   onCodesChanged(listener: () => void): void {
-    this.codeListeners.add(listener)
+    this.onNotification((command) => {
+      if (command === Cmd.OneTimeCodeAvailable) listener()
+    })
+  }
+
+  /** Subscribe to the known event identifiers only, never to another caller's replies. */
+  onNotification(listener: (command: HelperNotification) => void): () => void {
+    this.notifications.add(listener)
+    return () => {
+      this.notifications.delete(listener)
+    }
   }
 
   getState(): AppleState {
@@ -164,7 +210,7 @@ export class HelperSession {
         { cmd: Cmd.Hello },
         { timeoutMs: HELLO_TIMEOUT_MS },
       )
-      this.helperCapabilities = capabilitiesOf(hello.capabilities)
+      this.helperCapabilities = new HelperCapabilities(hello.capabilities)
     } catch (error) {
       this.port.disconnect()
       this.forgetHelper()
@@ -183,7 +229,7 @@ export class HelperSession {
   }
 
   private get codec(): BinaryCodec {
-    return new BinaryCodec(Boolean(this.helperCapabilities?.shouldUseBase64))
+    return new BinaryCodec(this.helperCapabilities?.usesBase64 ?? false)
   }
 
   /**
@@ -196,7 +242,7 @@ export class HelperSession {
       if (this.state.phase === "paired" && this.session) return
       if (restart) this.endHelperProcess()
       await this.ensureConnected()
-      const version = this.helperCapabilities?.secretSessionVersion
+      const version = this.helperCapabilities?.sessionVersion
       if (version !== undefined && version !== SRP_WITH_RFC_VERIFICATION) {
         throw new VaultError(
           `Unsupported helper session version ${version}`,
@@ -306,11 +352,13 @@ export class HelperSession {
     const smsg = await session.seal(body)
     const payload = JSON.stringify({ QID: qid, SMSG: smsg })
     let reply: HelperMessage
+    const wait: RequestOptions = { ...options, tagged: true }
     try {
-      reply = await this.port.request(
-        { ...request, payload },
-        { ...options, tagged: true },
-      )
+      if (__KEYWARD_DEBUG__ && diagnostics?.enabled) {
+        wait.stats = queryStats(request, body)
+        wait.queryActivity = {}
+      }
+      reply = await this.port.request({ ...request, payload }, wait)
     } catch (error) {
       if (error instanceof SupersededError)
         throw new VaultError("Replaced by a newer request", "cancelled")
@@ -320,9 +368,21 @@ export class HelperSession {
     try {
       decoded = await session.open(payloadOf(reply).SMSG)
     } catch {
+      if (__KEYWARD_DEBUG__) wait.queryActivity?.finish?.()
       if (this.session === session)
         this.dropSession("The helper no longer accepts this session")
       throw new VaultError("Apple Passwords needs pairing", "locked")
+    }
+    if (__KEYWARD_DEBUG__ && wait.queryActivity?.finish) {
+      const status =
+        typeof decoded.STATUS === "number" ? decoded.STATUS : undefined
+      const listing =
+        request.cmd === Cmd.GetLoginNamesForUrl &&
+        (status === QueryStatus.Success || status === QueryStatus.NoResults)
+      wait.queryActivity.finish(
+        status,
+        listing ? entriesOf(decoded).length : undefined,
+      )
     }
     if (
       decoded.STATUS === QueryStatus.InvalidSession &&
@@ -365,19 +425,6 @@ export class HelperSession {
     this.helperCapabilities = null
     this.session = null
     this.pairing = null
-  }
-
-  private onUnsolicited(message: HelperMessage): void {
-    if (message.cmd === Cmd.OneTimeCodeAvailable) {
-      for (const listener of this.codeListeners) listener()
-      return
-    }
-    if (
-      message.cmd === Cmd.PasswordsDisabled ||
-      message.cmd === Cmd.ReloginNeeded
-    ) {
-      this.dropSession(`The helper reported command ${message.cmd}`)
-    }
   }
 
   private dropSession(reason: string): void {

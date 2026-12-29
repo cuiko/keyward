@@ -1,6 +1,12 @@
+import { localActivity } from "@/lib/activity-details"
+import { diagnostics } from "@/lib/diagnostics"
 import { isWebUrl, parseUrl } from "@/lib/site"
-import type { ContentMessage } from "./api"
-import { CONTENT_MESSAGE } from "./api"
+import {
+  type ContentMessage,
+  type ContentMethod,
+  type ContentReply,
+  contentEnvelope,
+} from "./api"
 
 export function webPage(url: string | undefined): URL | null {
   return isWebUrl(url) ? parseUrl(url) : null
@@ -54,30 +60,62 @@ export async function frameDocument(
   }
 }
 
+function sendToPage<K extends ContentMethod>(
+  tabId: number,
+  message: ContentMessage<K>,
+  target: { documentId: string } | { frameId: number } | null,
+): Promise<ContentReply<K>> {
+  const envelope = contentEnvelope(message)
+  const send = () =>
+    target === null
+      ? browser.tabs.sendMessage(tabId, envelope)
+      : browser.tabs.sendMessage(tabId, envelope, target)
+  if (__KEYWARD_DEBUG__ && diagnostics?.enabled) {
+    const destination = target && "frameId" in target ? "frame" : "document"
+    const origin =
+      "origin" in message && typeof message.origin === "string"
+        ? webPage(message.origin)
+        : null
+    return diagnostics.track(
+      {
+        channel: "page",
+        source: "background",
+        operation: message.type,
+        ...(origin && { host: origin.hostname }),
+        params: {
+          ...localActivity.parameters(message.type, message),
+          target: target ? destination : "allFrames",
+          ...(target &&
+            "frameId" in target && { isTopFrame: target.frameId === 0 }),
+        },
+      },
+      send,
+    )
+  }
+  return send()
+}
+
+/** The configuration notice goes to all frames without sharing the changed values. */
+export function notifyConfigChanged(tabId: number) {
+  return sendToPage(tabId, { type: "config.changed" }, null)
+}
+
 /**
  * Sends a message to one document of a tab. Once its frame has navigated to another document, the
  * browser delivers nothing and rejects, as it does when the document has no content script.
  */
-export function sendToDocument<T = unknown>(
+export function sendToDocument<K extends ContentMethod>(
   tabId: number,
   documentId: string,
-  message: ContentMessage,
-): Promise<T> {
-  return browser.tabs.sendMessage(
-    tabId,
-    { [CONTENT_MESSAGE]: 1, ...message },
-    { documentId },
-  )
+  message: ContentMessage<K>,
+): Promise<ContentReply<K>> {
+  return sendToPage(tabId, message, { documentId })
 }
 
-export function sendToFrame<T = unknown>(
+export function sendToFrame<K extends ContentMethod>(
   tabId: number,
   frameId: number,
-  message: ContentMessage,
-): Promise<T> {
-  return browser.tabs.sendMessage(
-    tabId,
-    { [CONTENT_MESSAGE]: 1, ...message },
-    { frameId },
-  )
+  message: ContentMessage<K>,
+): Promise<ContentReply<K>> {
+  return sendToPage(tabId, message, { frameId })
 }

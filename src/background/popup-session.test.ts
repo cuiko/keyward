@@ -6,7 +6,7 @@ import {
   VIEW_CACHE_TTL_MS,
   withViewCache,
 } from "@/lib/popup-session"
-import { watchPopupSession } from "./popup-session"
+import { clearPopupSearch, watchPopupSession } from "./popup-session"
 
 const session = fakeBrowser.storage.session
 const start = Date.UTC(2026, 0, 1)
@@ -35,6 +35,41 @@ async function draft() {
   })
   await readCache()
 }
+
+it("finishes a closed popup's clear without changing drafts, position or expiry", async () => {
+  const saved = {
+    savedAt: start,
+    view: { name: "main" },
+    place: { tab: "bitwarden", scrollTop: 123 },
+    addDraft: { vaultId: "bitwarden:a", username: "fixture" },
+  }
+  await session.set({
+    [VIEW_CACHE_KEY]: { ...saved, query: "fixture", searchId: "first" },
+  })
+  vi.advanceTimersByTime(500)
+  await clearPopupSearch("first")
+  expect(await readCache()).toStrictEqual({ ...saved, query: "" })
+})
+
+it("ignores delayed clears after a new search, navigation or vault lock", async () => {
+  const current = {
+    savedAt: start,
+    view: { name: "main" },
+    query: "later",
+    searchId: "second",
+    addDraft: { vaultId: "bitwarden:a" },
+  }
+  await session.set({ [VIEW_CACHE_KEY]: current })
+  await clearPopupSearch("first")
+  expect(await readCache()).toStrictEqual(current)
+  const other = { ...current, view: { name: "generator" } }
+  await session.set({ [VIEW_CACHE_KEY]: other })
+  await clearPopupSearch("second")
+  expect(await readCache()).toStrictEqual(other)
+  await announceVaultLock("bitwarden:a")
+  await clearPopupSearch("second")
+  expect(await readCache()).toBeUndefined()
+})
 
 it("removes the draft at expiry, rescheduling an earlier alarm after another edit", async () => {
   await draft()

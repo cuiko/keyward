@@ -349,6 +349,38 @@ describe("following a change of the vaults", () => {
 
   const iconHost = () => document.querySelector("keyward-field-icons")
 
+  it("answers unknown background commands with null and ignores other channels", async () => {
+    const page = await startContentScript()
+    const reply = vi.fn()
+    const deliver = async (message: unknown) =>
+      Promise.all(
+        await fakeBrowser.runtime.onMessage.trigger(
+          message,
+          { id: fakeBrowser.runtime.id },
+          reply,
+        ),
+      )
+
+    await deliver({ type: "config.changed" })
+    await deliver({ [CONTENT_MESSAGE]: 2, type: "config.changed" })
+    expect(reply).not.toHaveBeenCalled()
+
+    for (const type of [
+      "future.command",
+      "constructor",
+      "toString",
+      ["config.changed"],
+    ]) {
+      reply.mockClear()
+      await deliver({ [CONTENT_MESSAGE]: 1, type })
+      expect(reply).toHaveBeenCalledExactlyOnceWith(null)
+    }
+    await vi.advanceTimersByTimeAsync(0)
+    expect(
+      page.requests.filter(({ type }) => type === "content.init"),
+    ).toHaveLength(1)
+  })
+
   it("ignores configuration notices from tabs and other extensions", async () => {
     const page = await startContentScript()
     const tab = await fakeBrowser.tabs.create({ url: "https://example.com/" })

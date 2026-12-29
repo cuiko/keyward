@@ -73,9 +73,10 @@ function makeBitwardenVault(options: {
     save: vi.fn<
       (vaultId: string, login: NewLogin, attempt?: string) => Promise<void>
     >(async () => {}),
-    update: vi.fn<
-      (vaultId: string, loginId: string, login: NewLogin) => Promise<string>
-    >(async (_vaultId, loginId) => loginId),
+    update: vi.fn<VaultProvider["update"]>(async (_vaultId, loginId) => ({
+      loginId,
+      confirmed: true,
+    })),
     remove: vi.fn<(vaultId: string, itemId: string) => Promise<void>>(
       async () => {},
     ),

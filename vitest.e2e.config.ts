@@ -2,6 +2,7 @@ import path from "node:path"
 import { defineConfig } from "vitest/config"
 
 export default defineConfig({
+  define: { __KEYWARD_DEBUG__: process.env.KEYWARD_DEBUG === "1" },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),

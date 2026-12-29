@@ -1,5 +1,6 @@
 import type { ContentScriptContext } from "wxt/utils/content-script-context"
 import type { Language } from "@/lib/i18n/language"
+import type { OverlayMessage } from "@/lib/overlay-protocol"
 import {
   deepActiveElement,
   deepInputs,
@@ -117,6 +118,11 @@ class Overlay {
     return this.ui?.iframe ?? null
   }
 
+  /** Only the extension document in the target frame may receive these messages. */
+  private post(iframe: HTMLIFrameElement | null, message: OverlayMessage) {
+    iframe?.contentWindow?.postMessage(message, this.origin)
+  }
+
   /** Shows the page; `token` is posted only to this frame, whose requests must carry it. */
   show(token: string, anchor: HTMLElement = document.documentElement): void {
     this.hide()
@@ -156,11 +162,10 @@ class Overlay {
     })
     iframe.setAttribute("allowtransparency", "true")
     iframe.title = FRAME_TITLES[this.page][this.language()]
-    // A target origin keeps the token from a document the page may have navigated the frame to.
     iframe.addEventListener("load", () => {
       if (this.ui?.iframe !== iframe) return
       this.loaded = true
-      iframe.contentWindow?.postMessage({ keywardOverlay: token }, this.origin)
+      this.post(iframe, { keywardOverlay: token })
       if (this.query) this.postQuery()
       this.postMenuHeightLimit()
       this.handOverFocus()
@@ -194,10 +199,7 @@ class Overlay {
     this.pendingFocus = false
     // The wrapper is in view already, so the page must not scroll for it.
     iframe.focus({ preventScroll: true })
-    iframe.contentWindow?.postMessage(
-      { keywardOverlayFocus: this.token },
-      this.origin,
-    )
+    this.post(iframe, { keywardOverlayFocus: this.token })
   }
 
   /** Tells the frame what to filter its list by; it reports a height of 0 when nothing matches. */
@@ -210,10 +212,9 @@ class Overlay {
   }
 
   private postQuery(): void {
-    this.ui?.iframe.contentWindow?.postMessage(
-      { keywardOverlayQuery: { token: this.token, query: this.query } },
-      this.origin,
-    )
+    this.post(this.iframe, {
+      keywardOverlayQuery: { token: this.token, query: this.query },
+    })
   }
 
   get hasQuery(): boolean {
@@ -260,12 +261,9 @@ class Overlay {
 
   private postMenuHeightLimit(): void {
     if (!this.loaded || this.menuHeightLimit === null) return
-    this.iframe?.contentWindow?.postMessage(
-      {
-        keywardMenuSize: { token: this.token, maxHeight: this.menuHeightLimit },
-      },
-      this.origin,
-    )
+    this.post(this.iframe, {
+      keywardMenuSize: { token: this.token, maxHeight: this.menuHeightLimit },
+    })
   }
 
   /** Prefers the space below the field; if neither side fits, the menu scrolls on the roomier side. */
@@ -373,10 +371,7 @@ class Overlay {
       const rect = `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)}`
       if (loaded) {
         if (this.lastRect !== "" && rect !== this.lastRect) {
-          ui.iframe.contentWindow?.postMessage(
-            { keywardOverlayMoved: 1 },
-            this.origin,
-          )
+          this.post(ui.iframe, { keywardOverlayMoved: 1 })
         }
         this.lastRect = rect
       }

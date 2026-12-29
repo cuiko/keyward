@@ -29,6 +29,17 @@ Open `chrome://extensions`, enable Developer mode, and load `.output/chrome-mv3`
 
 `pnpm zip` packages the extension for the Chrome Web Store as `.output/keyward-<version>-chrome.zip`. The package carries no manifest key, since the store assigns the extension ID.
 
+### Debug builds
+
+Run `pnpm build:debug` and load `.output/chrome-mv3-debug` to use the two extra settings pages. Run `pnpm test:debug` for unit tests and `pnpm test:e2e:debug` to build and test the extension with isolated browser profiles.
+
+- **Extension debug** records requests by default, even before you open the page. **Stop recording** disables collection and keeps existing entries. The extension remembers this choice on this device. Reproduce the problem in another tab, stop recording, and use **Related requests** to see how an operation reached the vault or helper. **Clear log** removes the entries.
+- Open **Log settings** next to the size indicator to change the session limit (1, 2, 5, 10 or 20 MiB). The default is 5 MiB of uncompressed UTF-8 JSON, measured per entry. The log drops the oldest entries at the size limit or 20,000 entries, whichever comes first. Entries expire with the browser session. If compressed session storage fills up, a warning indicates that the log is only in worker memory.
+- Scroll away from the newest entries to read older requests. Return to the newest edge to follow automatically. **Pause scrolling** holds the current view until you click **Resume following**. Recording continues in both cases.
+- A reference such as `↳ #42` identifies a related failure, warning or filtering decision. Open **Related requests** to inspect that step. For example, a site lookup shows how many entries the helper returned, how many were filtered or merged and how many matched. Use **Fields**, **JSON** or **Compare with** to examine a request. Use the up/down arrows to move between focused rows and Esc to close details.
+- Local details can include web addresses (site, port and path), search terms, and usernames. Use **Download log** for a plain-text file or **Preview report** → **Download JSON** for a structured report. Copies and downloads remove local identifiers and include all matching pages. Screenshots of the local log can expose more information than a report. Keyward never uploads reports.
+- **Protocol debug** sends individual requests to the Apple Passwords helper. Open **Advanced** below the method to override the command, query ID, plaintext top-level url or reply settings. Commands 4 and 5 follow `body.URL` by default. Other templates omit the top-level url. Selecting a custom command opens these settings automatically. Its response view may show sensitive values. Keep it private.
+
 ## Suggestions and registration
 
 Turn on **Prioritize frequently used logins on each site** in **Settings → General** to rank matches by recent and frequent fills. Each hostname and vault has its own order. Pin a login to keep it above learned suggestions. Turning the switch off clears the ranking data.

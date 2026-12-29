@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { entriesOf, isLoginEntry, isNeverSavedEntry } from "./protocol"
+import { entriesOf, isLoginEntry, isNeverSavedEntry } from "./protocol-replies"
 
 describe("entriesOf", () => {
   it("lists only the entries that are objects", () => {
@@ -15,8 +15,18 @@ describe("entriesOf", () => {
         Entry_1: { USR: "second" },
         Entry_0: { USR: "first" },
         Entry_2: null,
+        Entry_10: { USR: "last" },
+        Entry_count: { USR: "metadata" },
       }),
-    ).toEqual([{ USR: "first" }, { USR: "second" }])
+    ).toEqual([{ USR: "first" }, { USR: "second" }, { USR: "last" }])
+  })
+
+  it("prefers Entries even when it is empty and numbered entries remain", () => {
+    expect(entriesOf({ Entries: [], Entry_0: { USR: "old" } })).toEqual([])
+  })
+
+  it("does not read stale entries from a no-results reply", () => {
+    expect(entriesOf({ STATUS: 3, Entries: [{ USR: "old" }] })).toEqual([])
   })
 })
 
@@ -24,6 +34,7 @@ describe("isLoginEntry", () => {
   it("keeps listed logins, with or without a username", () => {
     expect(isLoginEntry({ USR: "someone", PWD: "Not Included" })).toBe(true)
     expect(isLoginEntry({ USR: "", PWD: "Not Included" })).toBe(true)
+    expect(isLoginEntry({ USR: "", PWD: null })).toBe(true)
   })
 
   it("drops the entry for a site whose passwords are never saved", () => {

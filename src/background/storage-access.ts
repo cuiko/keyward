@@ -1,5 +1,5 @@
 import { ACCOUNTS_KEY } from "@/lib/providers/bitwarden/account-store"
-import { CONTENT_MESSAGE } from "./api"
+import { notifyConfigChanged } from "./page"
 
 /**
  * Only extension views and the worker need access to vault data and generator history. Frames hear
@@ -29,10 +29,7 @@ export async function refreshFrames(): Promise<void> {
   await Promise.allSettled(
     tabs.map(({ id }) => {
       if (id === undefined) return undefined
-      return browser.tabs.sendMessage(id, {
-        [CONTENT_MESSAGE]: 1,
-        type: "config.changed",
-      })
+      return notifyConfigChanged(id)
     }),
   )
 }

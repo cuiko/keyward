@@ -1,9 +1,19 @@
-import type { Handlers } from "@/lib/messaging"
+import { ACTIVITY_PORT } from "@/lib/diagnostics"
+import type { Handlers, PortHandlers } from "@/lib/messaging"
 import type { AppleProvider } from "@/lib/providers/apple/apple-provider"
+import type { HelperSession } from "@/lib/providers/apple/helper-session"
 import type { BitwardenProvider } from "@/lib/providers/bitwarden/bitwarden-provider"
-import type { BackgroundApi } from "../api"
+import {
+  APPLE_PAIRING_PORT,
+  type BackgroundApi,
+  HTTP_AUTH_PORT,
+  PASSKEY_PORT,
+} from "../api"
+import { HELPER_NOTIFICATIONS_PORT } from "../api/debug"
+import type { ActivityMonitor } from "../diagnostics"
 import type { HttpAuth } from "../http-auth"
 import type { PasskeyPrompt } from "../passkey-prompt"
+import type { PopupPromptLifecycle } from "../popup-prompt"
 import type { Providers } from "../providers"
 import type { SubmissionGate } from "../submission-gate"
 import { appleHandlers } from "./apple"
@@ -60,4 +70,56 @@ export function createHandlers(
     ...passkeyHandlers(passkeyPrompt),
     ...(__KEYWARD_DEBUG__ ? debugHandlers(named.apple.helper) : {}),
   }
+}
+
+/** A port stays open for the life of one prompt or one debug page. */
+export function createPortHandlers({
+  helper,
+  httpAuth,
+  passkeyPrompt,
+  activity,
+}: {
+  helper: Pick<HelperSession, "cancelPairing" | "onNotification">
+  httpAuth: PopupPromptLifecycle
+  passkeyPrompt: PopupPromptLifecycle
+  activity?: ActivityMonitor
+}): PortHandlers {
+  let pairingViews = 0
+  const ports: PortHandlers = {
+    [HTTP_AUTH_PORT]: { allow: "popup", connect: () => httpAuth.showing() },
+    [PASSKEY_PORT]: { allow: "popup", connect: () => passkeyPrompt.showing() },
+    [APPLE_PAIRING_PORT]: {
+      allow: "popup",
+      connect() {
+        pairingViews++
+        return () => {
+          pairingViews--
+          // A replacement view may open while an earlier pairing step finishes.
+          if (!pairingViews)
+            void helper.cancelPairing(() => pairingViews > 0).catch(() => {})
+        }
+      },
+    },
+  }
+
+  if (__KEYWARD_DEBUG__) {
+    if (activity) {
+      ports[ACTIVITY_PORT] = { allow: "options", connect: activity.connect }
+    }
+    ports[HELPER_NOTIFICATIONS_PORT] = {
+      allow: "options",
+      connect(port) {
+        const stop = helper.onNotification((command) => {
+          try {
+            port.postMessage(command)
+          } catch {
+            // The document can disappear before the disconnect event arrives.
+            stop()
+          }
+        })
+        return stop
+      },
+    }
+  }
+  return ports
 }

@@ -2,7 +2,13 @@ import type { ErrorCode } from "@/lib/error-codes"
 import { equivalentDomainsOf } from "@/lib/matching"
 import { serialQueue } from "@/lib/serial-queue"
 import { getSettings } from "@/lib/settings"
-import { isHostName, isPartOfSite, searchSite } from "@/lib/site"
+import {
+  isHostName,
+  isPartOfSite,
+  parseUrl,
+  searchSite,
+  withScheme,
+} from "@/lib/site"
 import {
   type CodeSetup,
   type Credential,
@@ -11,6 +17,7 @@ import {
   type ListOptions,
   type LoginDetails,
   type LoginSummary,
+  type LoginUpdate,
   type NewLogin,
   type OneTimeCode,
   type SearchResults,
@@ -62,6 +69,16 @@ export const APPLE_TRAITS: VaultTraits = {
 /** The hosts a login is saved for, the one it is listed under first. */
 function hostsOf(entry: Entry): string[] {
   return entry.sites.flatMap((site) => passwordHost(site) ?? [])
+}
+
+/** Compare only the two primary addresses already used for the same login ID. */
+function differsOnlyByPort(first: string, second: string) {
+  const a = parseUrl(withScheme(first.trim(), "https"))
+  const b = parseUrl(withScheme(second.trim(), "https"))
+  if (!a || !b || a.port === b.port) return false
+  a.port = ""
+  b.port = ""
+  return a.href === b.href
 }
 
 /** Failures a new listing can put right when the Passwords app has changed since the last one. */
@@ -130,11 +147,24 @@ export class AppleProvider implements VaultProvider {
   async logins(
     _vaultId: string,
     page: URL,
-    { withoutCodes = false }: ListOptions = {},
+    options: ListOptions = {},
   ): Promise<LoginSummary[]> {
+    const listing =
+      __KEYWARD_DEBUG__ && options.trace ? { trace: options.trace } : undefined
+    const logins = this.listForPage(page.hostname, listing)
+    const lookupCodes = () =>
+      listing
+        ? this.api.listCodes(page, [], listing)
+        : this.api.listCodes(page, [])
     const [entries, codes] = await Promise.all([
-      this.listForPage(page.hostname),
-      withoutCodes ? [] : this.api.listCodes(page, []).catch(() => []),
+      logins,
+      options.withoutCodes
+        ? []
+        : lookupCodes().catch(() => {
+            if (__KEYWARD_DEBUG__ && listing)
+              listing.trace.result.codeLookupFailed = true
+            return []
+          }),
     ])
     return entries.map((entry) => ({
       id: loginId(entry.username, entry.site),
@@ -157,9 +187,18 @@ export class AppleProvider implements VaultProvider {
   }
 
   /** The helper looks logins up by site only, so a search must be a site's address. */
-  async search(vaultId: string, query: string): Promise<SearchResults> {
+  async search(
+    vaultId: string,
+    query: string,
+    trace?: ListOptions["trace"],
+  ): Promise<SearchResults> {
     const site = searchSite(query)
+    if (__KEYWARD_DEBUG__ && trace) trace.result.siteQuery = site !== null
     if (!site) return { logins: [] }
+    if (__KEYWARD_DEBUG__ && trace) {
+      trace.result.url = (site.origin + site.pathname).slice(0, 4096)
+      return { logins: await this.logins(vaultId, site, { trace }) }
+    }
     return { logins: await this.logins(vaultId, site) }
   }
 
@@ -176,26 +215,67 @@ export class AppleProvider implements VaultProvider {
   ): Promise<Entry[]> {
     const { equivalentDomains } = await getSettings()
     const hosts = [host, ...equivalentDomainsOf(host, equivalentDomains)]
+    const stats = __KEYWARD_DEBUG__ ? options?.trace?.result : undefined
+    if (__KEYWARD_DEBUG__ && stats) {
+      stats.hosts = hosts.filter(isHostName).length
+      stats.skippedHosts = hosts.length - stats.hosts
+    }
     const listings = await Promise.all(
       hosts.map(async (listedHost) => ({
         listedHost,
         logins: (await this.api.listLogins(listedHost, options)).logins,
       })),
     )
-    const entries: Entry[] = []
+    const distinct = new Map<string, Entry>()
+    let candidates = 0
+    let siteFiltered = 0
+    let differentSiteDuplicates = 0
+    let portCollisions = 0
+    let secondaryHostMatches = 0
     for (const { listedHost, logins } of listings) {
+      if (__KEYWARD_DEBUG__ && stats) candidates += logins.length
       for (const entry of logins) {
         const savedForListedSite =
           listedHost === host ||
           entry.sites.some((site) => isPartOfSite(site, listedHost))
-        const listedBefore = entries.some(
-          (seen) =>
-            seen.username === entry.username && seen.site === entry.site,
-        )
-        if (savedForListedSite && !listedBefore) entries.push(entry)
+        if (!savedForListedSite) {
+          if (__KEYWARD_DEBUG__ && stats) siteFiltered++
+          continue
+        }
+        const id = loginId(entry.username, entry.site)
+        const previous = distinct.get(id)
+        if (!previous) {
+          distinct.set(id, entry)
+          if (
+            __KEYWARD_DEBUG__ &&
+            stats &&
+            entry.site !== host &&
+            entry.sites.some(
+              (site, index) => index > 0 && passwordHost(site) === host,
+            )
+          )
+            secondaryHostMatches++
+        } else if (__KEYWARD_DEBUG__ && stats) {
+          const first = previous.sites[0]
+          const next = entry.sites[0]
+          if (first !== undefined && next !== undefined && first !== next) {
+            differentSiteDuplicates++
+            if (differsOnlyByPort(first, next)) portCollisions++
+          }
+        }
       }
     }
-    return entries
+    if (__KEYWARD_DEBUG__ && stats) {
+      stats.candidates = candidates
+      stats.siteFiltered = siteFiltered
+      stats.duplicates = candidates - siteFiltered - distinct.size
+      if (stats.duplicates) {
+        stats.differentSiteDuplicates = differentSiteDuplicates
+        stats.portCollisions = portCollisions
+      }
+      if (distinct.size) stats.secondaryHostMatches = secondaryHostMatches
+    }
+    return Array.from(distinct.values())
   }
 
   /** Page fills must still match the ID offered to that page. Popup reads recheck the saved host. */
@@ -243,10 +323,7 @@ export class AppleProvider implements VaultProvider {
     return { username, site }
   }
 
-  /**
-   * Reads one password; macOS asks for Touch ID first. A login with none, such as one that keeps
-   * only a user name or a passkey, gives an empty password.
-   */
+  /** macOS asks for Touch ID first. Keep the username if the read returns no password. */
   async credential(
     _vaultId: string,
     id: string,
@@ -350,67 +427,27 @@ export class AppleProvider implements VaultProvider {
     return isHostName(url.hostname)
   }
 
-  /**
-   * Offers a login to Apple Passwords. macOS shows its own confirmation; the helper answers once
-   * the user has chosen, and the answer does not say what was chosen, so the result is checked by
-   * listing. Without a user name macOS asks for one, so only a new entry shows the login was
-   * stored; an update of an existing login cannot be told from a cancelled save. Logins it cannot
-   * store are refused before the confirmation is shown.
-   */
-  save(_vaultId: string, login: NewLogin): Promise<void> {
+  async save(_vaultId: string, login: NewLogin): Promise<void> {
     if (!login.url || !this.canSave(login.url))
-      return Promise.reject(new VaultError("Not a host name", "invalidSite"))
-    const host = login.url.hostname
-    const username = login.username.trim()
-    const { password } = login
-    // The helper stores a login only for a bare host name. Given a port or a scheme, macOS still
-    // asks to save it but stores nothing (macOS 27.0), so a login for an address with a port is
-    // saved for its host.
-    return this.offer({
-      host,
-      username,
-      password,
-      send: () =>
-        username
-          ? this.api.saveLogin(host, username, password)
-          : this.api.saveLoginAskingForUsername(host, password),
-      notStored: () =>
-        new VaultError(
-          "Apple Passwords did not store the login",
-          "apple.notSaved",
-        ),
-    })
+      throw new VaultError("Not a host name", "invalidSite")
+    // macOS accepts only the bare hostname, even on pages with a port.
+    await this.offer(login.url.hostname, login.username.trim(), login.password)
   }
 
-  /**
-   * Gives the login its ID names the new password, and the username given when there is one. The
-   * helper changes a username only together with the password, and keeps the login's site.
-   * Resolves to the login's ID afterwards, which includes its username.
-   */
-  async update(_vaultId: string, id: string, login: NewLogin): Promise<string> {
+  async update(
+    _vaultId: string,
+    id: string,
+    login: NewLogin,
+  ): Promise<LoginUpdate> {
     const current = siteLoginOf(id)
-    // The helper gives the login whatever username is sent, an empty one too.
     const username = login.username.trim() || current.username
-    const { password } = login
-    const renamed = username !== current.username
-    await this.offer({
-      host: current.site,
-      updating: true,
+    const confirmed = await this.offer(
+      current.site,
       username,
-      password,
-      send: () => this.api.changeLogin(current, { username, password }),
-      notStored: () =>
-        renamed
-          ? new VaultError(
-              "Apple Passwords did not change the username",
-              "apple.usernameUnchanged",
-            )
-          : new VaultError(
-              "Apple Passwords did not store the login",
-              "apple.notSaved",
-            ),
-    })
-    return loginId(username, current.site)
+      login.password,
+      current.username,
+    )
+    return { loginId: loginId(username, current.site), confirmed }
   }
 
   /** Apple suggests related sites too. Only count sites on the login itself, in any order. */
@@ -454,68 +491,76 @@ export class AppleProvider implements VaultProvider {
     return entry
   }
 
-  /** Sends a login with `send`, then checks the listing of `host` for it. */
-  private offer({
-    host,
-    updating = false,
-    username,
-    password,
-    send,
-    notStored,
-  }: {
-    host: string
-    updating?: boolean
-    username: string
-    password: string
-    send: () => Promise<void>
-    notStored: () => VaultError
-  }): Promise<void> {
-    // The helper drops a save without a password before asking on the Mac, and answers nothing
-    // that says so; refusing it here gives the reason.
-    if (!password) {
-      return Promise.reject(
-        new VaultError(
-          "Apple Passwords needs a password",
-          "apple.emptyPassword",
-        ),
+  /**
+   * macOS acknowledges the prompt even when cancelled. Only a new entry can confirm
+   * a save or rename. A password-only edit cannot be verified from a listing.
+   */
+  private async offer(
+    host: string,
+    username: string,
+    password: string,
+    previousUsername?: string,
+  ): Promise<boolean> {
+    if (!password)
+      throw new VaultError(
+        "Apple Passwords needs a password",
+        "apple.emptyPassword",
       )
-    }
-    if (
-      !username &&
-      !this.helper.capabilities?.canSaveAccountWithEmptyUserName
-    ) {
-      return Promise.reject(
-        new VaultError(
-          "Apple Passwords needs a username",
-          "apple.emptyUsername",
-        ),
+    if (!username && !this.helper.capabilities?.canSaveWithoutUsername)
+      throw new VaultError(
+        "Apple Passwords needs a username",
+        "apple.emptyUsername",
       )
-    }
+
     return this.saveQueue(async () => {
+      const updating = previousUsername !== undefined
+      const passwordOnly = updating && previousUsername === username
       const entryKey = (entry: Entry) => loginId(entry.username, entry.site)
-      const entriesBefore = username
-        ? new Set<string>()
-        : new Set((await this.savedForHost(host)).map(entryKey))
-      await send()
+      const before = passwordOnly ? [] : await this.savedForHost(host)
+      const existing = new Set(before.map(entryKey))
+      if (updating) {
+        if (existing.has(loginId(username, host)))
+          throw new VaultError(
+            "The new name already exists",
+            "apple.passwordMismatch",
+          )
+        await this.api.changeLogin(
+          { site: host, username: previousUsername },
+          { username, password },
+        )
+      } else {
+        await this.api.saveLogin(host, username, password)
+      }
+
       for (const delay of SAVE_CHECK_DELAYS_MS) {
         await new Promise((resolve) => setTimeout(resolve, delay))
         const saved = await this.savedForHost(host)
-        const stored = saved.some((entry) => {
-          // A change keeps the site named by the login ID, even when a new save would drop www.
-          if (updating && entry.site !== host) return false
-          return username
-            ? entry.username === username
-            : !entriesBefore.has(entryKey(entry))
-        })
-        if (stored) return
+        const matches = saved.filter((entry) =>
+          updating
+            ? entry.site === host && entry.username === username
+            : !username || entry.username === username,
+        )
+        if (passwordOnly && matches.length) return false
+        if (matches.some((entry) => !existing.has(entryKey(entry)))) return true
+        if (username && matches.length) break
       }
-      if (!username) {
+      if (
+        !username ||
+        (!updating && before.some((entry) => entry.username === username))
+      )
         throw new VaultError(
-          "Whether Apple Passwords stored the login cannot be told",
+          "The save could not be confirmed",
           "apple.saveUnconfirmed",
         )
-      }
-      throw notStored()
+      if (updating && !passwordOnly)
+        throw new VaultError(
+          "Apple Passwords did not change the username",
+          "apple.usernameUnchanged",
+        )
+      throw new VaultError(
+        "Apple Passwords did not store the login",
+        "apple.notSaved",
+      )
     })
   }
 
@@ -560,7 +605,7 @@ export class AppleProvider implements VaultProvider {
    */
   private get setsUpCodeInApp(): boolean {
     return (
-      !this.helper.paired || Boolean(this.helper.capabilities?.scanForOTPURI)
+      !this.helper.paired || (this.helper.capabilities?.canSetUpCodes ?? false)
     )
   }
 

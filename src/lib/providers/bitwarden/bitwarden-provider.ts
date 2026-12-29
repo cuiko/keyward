@@ -39,6 +39,7 @@ import {
   type LoginDetails,
   type LoginEdit,
   type LoginSummary,
+  type LoginUpdate,
   type NewLogin,
   type NoteDetails,
   type OneTimeCode,
@@ -132,6 +133,17 @@ export type {
   SecurityKeyChallenge,
   SignInOutcome,
 }
+
+const matchCounters = __KEYWARD_DEBUG__
+  ? ({
+      [MatchType.Domain]: "domainMatches",
+      [MatchType.Host]: "hostMatches",
+      [MatchType.StartsWith]: "prefixMatches",
+      [MatchType.Exact]: "exactMatches",
+      [MatchType.RegularExpression]: "regexMatches",
+      [MatchType.Never]: undefined,
+    } as const)
+  : undefined
 
 export interface AccountSummary {
   id: string
@@ -427,20 +439,20 @@ export class BitwardenProvider implements VaultProvider {
     return this.sessions.nextIdleAt(minutes)
   }
 
-  sync(accountId: string): Promise<void> {
-    return this.cache.sync(accountId)
+  sync(accountId: string, parentId?: number): Promise<void> {
+    return this.cache.sync(accountId, undefined, parentId)
   }
 
   /**
    * Refreshes every unlocked account at once, so a server that does not answer holds up no other
    * account. Throws the first failure in account order once all have finished.
    */
-  async syncAll(): Promise<void> {
+  async syncAll(parentId?: number): Promise<void> {
     const accounts = await loadAccounts()
     const results = await Promise.allSettled(
       accounts.map(async (account) => {
         if (!(await loadSession(account.id))) return
-        await this.cache.sync(account.id)
+        await this.sync(account.id, parentId)
       }),
     )
     const failure = results.find(
@@ -498,19 +510,47 @@ export class BitwardenProvider implements VaultProvider {
   }
 
   /** The first saved address accepted by the site's match rule. */
-  private async pageMatcher(page: URL): Promise<UriMatcherFactory> {
+  private async pageMatcher(
+    page: URL,
+    trace?: ListOptions["trace"],
+  ): Promise<UriMatcherFactory> {
     const settings = await getSettings()
     const { defaultMatch } = siteSettingsFor(settings, page.hostname)
     return (vaultDomains) => {
-      const options = {
+      let portMismatch = false
+      const options: Parameters<typeof uriMatches>[3] = {
         defaultMatch,
         equivalentDomains: [...settings.equivalentDomains, ...vaultDomains],
       }
+      if (__KEYWARD_DEBUG__ && trace) {
+        options.onPortMismatch = () => {
+          portMismatch = true
+        }
+        trace.result.defaultMatch = defaultMatch
+        trace.result.equivalentGroups = options.equivalentDomains.length
+      }
       return (uris) => {
+        if (__KEYWARD_DEBUG__) portMismatch = false
         const address = uris.find(({ uri, match }) =>
           uriMatches(uri, match, page, options),
         )
-        if (!address) return undefined
+        if (!address) {
+          // Count each missed login once. A later matching URI cancels an earlier port miss.
+          if (__KEYWARD_DEBUG__ && trace) {
+            const result = trace.result
+            if (!uris.length)
+              result.noAddresses = Number(result.noAddresses ?? 0) + 1
+            else if (portMismatch)
+              result.portMismatches = Number(result.portMismatches ?? 0) + 1
+            else if (
+              uris.every(
+                ({ match }) => (match ?? defaultMatch) === MatchType.Never,
+              )
+            )
+              result.disabledLogins = Number(result.disabledLogins ?? 0) + 1
+          }
+          return undefined
+        }
         return { uri: address.uri, match: address.match ?? defaultMatch }
       }
     }
@@ -532,18 +572,25 @@ export class BitwardenProvider implements VaultProvider {
     page: URL,
     options?: ListOptions,
   ): Promise<LoginSummary[]> {
+    const trace = __KEYWARD_DEBUG__ ? options?.trace : undefined
     const matches = await this.cache.matchingLogins(
       accountIdOfVault(vaultId),
       options?.passive ?? false,
-      await this.pageMatcher(page),
+      await this.pageMatcher(page, trace),
+      trace,
     )
-    return matches.map(({ item, address }) =>
-      summaryOf({
+    return matches.map(({ item, address }) => {
+      // Count only the first matching address of each successfully read login.
+      if (__KEYWARD_DEBUG__ && trace && address.match !== null) {
+        const key = matchCounters?.[address.match]
+        if (key) trace.result[key] = Number(trace.result[key] ?? 0) + 1
+      }
+      return summaryOf({
         ...item,
         // A regular expression isn't a saved hostname.
         uris: address.match === MatchType.RegularExpression ? [] : [address],
-      }),
-    )
+      })
+    })
   }
 
   async search(vaultId: string, query: string): Promise<SearchResults> {
@@ -1194,7 +1241,7 @@ export class BitwardenProvider implements VaultProvider {
     vaultId: string,
     loginId: string,
     login: NewLogin,
-  ): Promise<string> {
+  ): Promise<LoginUpdate> {
     const { vault, item, cipher } = await this.pageItem(vaultId, loginId, null)
     refuseEdit(item, cipher)
     const changes: ItemChange = { password: login.password }
@@ -1216,7 +1263,7 @@ export class BitwardenProvider implements VaultProvider {
         ).catch(() => false))
       if (!changedAnyway) throw error
     }
-    return loginId
+    return { loginId, confirmed: true }
   }
 
   /** Whether the vault, synced again, has the login with this username and password. */

@@ -26,6 +26,19 @@ describe("structured Bitwarden ciphers", () => {
   )
   const groups = { folders: [], collections: [], organizations: [] }
   const vault = { keys, groups }
+  it("ignores property order but preserves the user's custom field order", () => {
+    const first = { kind: "text" as const, name: "Label", value: "One" }
+    const second = { ...first, name: "Other" }
+    const note = { name: "Note", text: "", customFields: [first, second] }
+    const reordered = { value: first.value, name: first.name, kind: first.kind }
+    expect(
+      noteChanges(note, { ...note, customFields: [reordered, second] }, groups),
+    ).toEqual({})
+    const customFields = [second, first]
+    expect(noteChanges(note, { ...note, customFields }, groups)).toEqual({
+      customFields,
+    })
+  })
   for (const kind of RECORD_KINDS) {
     const values = Object.fromEntries(
       RECORD_FIELDS[kind].map((k) => [k, `sample-${k}`]),

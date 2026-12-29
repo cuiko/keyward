@@ -8,9 +8,11 @@ import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 import { FieldHelp } from "./field-help"
 import { fieldHint, labels } from "./messages"
-import type { FormFieldError, FormField as MessageField } from "./request"
-
-export type FieldRow = MessageField & { id: string }
+import type {
+  FieldRow,
+  FormFieldError,
+  FormField as MessageField,
+} from "./request"
 
 const columns =
   "@sm:grid-cols-[minmax(var(--key-width),1fr)_6.25rem_minmax(0,1.65fr)_1.75rem]"
@@ -190,9 +192,10 @@ export function MessageFieldsEditor({
       <div
         className={cn(
           "divide-y overflow-hidden rounded-lg border",
+          // Reserve room for the editable name, padding and its help button.
           fields.some((field) => field.key.length > 10)
             ? "[--key-width:9.75rem]"
-            : "[--key-width:6.75rem]",
+            : "[--key-width:7.75rem]",
         )}
       >
         {fields.length === 0 && (

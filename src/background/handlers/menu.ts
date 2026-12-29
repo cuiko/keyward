@@ -57,7 +57,14 @@ export function menuHandlers(providers: Providers) {
               !isForwardingService(alias)))
         )
           throw new VaultError("Unknown alias choice", "invalidInput")
-        return menuState(providers, session, page, part, alias)
+        return menuState(
+          providers,
+          session,
+          page,
+          part,
+          alias,
+          __KEYWARD_DEBUG__ ? sender.activityId : undefined,
+        )
       },
     },
     "menu.viewLogin": {

@@ -111,6 +111,17 @@ describe("Passwords login edit", () => {
     expect(requested("popup.updatePassword")).toHaveLength(1)
   })
 
+  it("does not claim a password change that the helper could not verify", async () => {
+    background.answer = async () => ({ loginId: LOGIN.id, confirmed: false })
+    renderEdit()
+    const password = screen.getByLabelText("New password")
+    fireEvent.change(password, { target: { value: "sample password" } })
+    fireEvent.submit(formOf(password))
+
+    expect(await toastWith(t("error.apple.saveUnconfirmed"))).not.toBeNull()
+    expect(screen.queryByText(t("popup.detail.passwordUpdated"))).toBeNull()
+  })
+
   it("sends nothing and says so when the username changes without a new password", async () => {
     renderEdit()
     fireEvent.change(screen.getByLabelText("Username"), {
@@ -127,7 +138,8 @@ describe("Passwords login edit", () => {
 
   it("goes on from the changed login when the password is saved and the key is not", async () => {
     background.answer = async (type) => {
-      if (type === "popup.updatePassword") return { loginId: "renewed" }
+      if (type === "popup.updatePassword")
+        return { loginId: "renewed", confirmed: true }
       throw new RequestError("Unreadable key", "invalidCodeKey")
     }
     const onDone = vi.fn()

@@ -3,9 +3,9 @@ import { fakeBrowser } from "wxt/testing/fake-browser"
 import { ContentScriptContext } from "wxt/utils/content-script-context"
 import {
   type BackgroundApi,
-  CONTENT_MESSAGE,
   type ContentConfig,
   type ContentMessage,
+  contentEnvelope,
 } from "@/background/api"
 import contentScript from "@/entrypoints/content"
 import { stubLayout, trusted } from "./test-support"
@@ -74,7 +74,7 @@ async function runScript({
     let answer: unknown
     await Promise.all(
       await fakeBrowser.runtime.onMessage.trigger(
-        { [CONTENT_MESSAGE]: 1, ...message },
+        contentEnvelope(message),
         { id: fakeBrowser.runtime.id },
         (response: unknown) => {
           answer = response
@@ -137,7 +137,7 @@ export function focusByUser(field: HTMLInputElement): void {
   )
 }
 
-type FillMessage = Extract<ContentMessage, { type: "fill" }>
+type FillMessage = ContentMessage<"fill">
 
 export const TWO_SIGN_INS = `
   <form>

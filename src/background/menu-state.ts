@@ -131,6 +131,7 @@ export async function menuState(
   page: URL,
   part?: BackgroundApi["menu.state"]["payload"]["part"],
   requestedAlias?: AliasMethod,
+  parentId?: number,
 ): Promise<MenuState> {
   const kind = session.kind ?? "login"
   const recover =
@@ -211,7 +212,7 @@ export async function menuState(
       return frameVaults.map((vault) => ({ ...vault, logins: [] }))
     }
     if (kind === "login")
-      return providers.loginsForPage(page, { withoutCodes: true })
+      return providers.loginsForPage(page, { withoutCodes: true }, parentId)
     return providers.codeLoginsForPage(page, {
       tabId: session.tabId,
       frameId: session.frameId,

@@ -1,8 +1,19 @@
 import { describe, expect, it, vi } from "vitest"
 import { randomBytes } from "@/lib/bytes"
-import type { HelperMessage, HelperPortEvents } from "./helper-port"
+import { diagnostics } from "@/lib/diagnostics"
+import type {
+  HelperMessage,
+  HelperPortEvents,
+  RequestOptions,
+} from "./helper-port"
 import { HelperSession, needsSetup } from "./helper-session"
-import { Cmd, decodePake, encodePake, SecureSession } from "./protocol"
+import {
+  Cmd,
+  decodePake,
+  encodePake,
+  type HelperNotification,
+  SecureSession,
+} from "./protocol"
 import { BinaryCodec } from "./srp"
 
 /**
@@ -20,21 +31,28 @@ function sessionWithFakeHelper() {
       port.connected = false
     },
     post: vi.fn(),
-    request: vi.fn(async (message: HelperMessage): Promise<HelperMessage> => {
-      if (message.cmd === Cmd.Hello) return { cmd: Cmd.Hello, capabilities: {} }
-      const { TID } = decodePake(JSON.parse(String(message.msg)).PAKE)
-      return {
-        cmd: Cmd.Handshake,
-        payload: { PAKE: encodePake({ TID, MSG: 1, s: "0x01", B: "0x02" }) },
-      }
-    }),
+    request: vi.fn(
+      async (
+        message: HelperMessage,
+        _options: RequestOptions,
+      ): Promise<HelperMessage> => {
+        if (message.cmd === Cmd.Hello)
+          return { cmd: Cmd.Hello, capabilities: {} }
+        const { TID } = decodePake(JSON.parse(String(message.msg)).PAKE)
+        return {
+          cmd: Cmd.Handshake,
+          payload: { PAKE: encodePake({ TID, MSG: 1, s: "0x01", B: "0x02" }) },
+        }
+      },
+    ),
   }
   const helper = new HelperSession((given) => {
     events = given
     return port
   })
-  const unsolicited = (message: HelperMessage) => events?.onUnsolicited(message)
-  return { helper, port, unsolicited }
+  const notify = (command: HelperNotification) =>
+    events?.onNotification(command)
+  return { helper, port, notify }
 }
 
 /** A session whose port closes at once with Chrome's `reason`, as before the helper says hello. */
@@ -88,6 +106,44 @@ describe("HelperSession problems", () => {
   })
 })
 
+describe("HelperSession capabilities", () => {
+  it("uses one Hello per connection and drops its flags on disconnect", async () => {
+    const { helper, port } = sessionWithFakeHelper()
+    expect(helper.capabilities).toBeNull()
+    port.request.mockResolvedValueOnce({
+      cmd: Cmd.Hello,
+      capabilities: { canFillOneTimeCodes: true, extra: "fixture" },
+    })
+    await helper.setEnabled(true)
+    await helper.ensureConnected()
+    expect(port.request).toHaveBeenCalledOnce()
+    expect(helper.capabilities?.canFillCodes).toBe(true)
+    expect(helper.capabilities?.raw.extra).toBe("fixture")
+    helper.lock()
+    expect(helper.capabilities).toBeNull()
+    await helper.ensureConnected()
+    expect(port.request).toHaveBeenCalledTimes(2)
+    expect(helper.capabilities?.canFillCodes).toBe(false)
+    expect(helper.capabilities?.raw).toEqual({})
+  })
+
+  it.each([77, "1", null])(
+    "rejects an unsupported session version %j before pairing",
+    async (version) => {
+      const { helper, port } = sessionWithFakeHelper()
+      port.request.mockResolvedValueOnce({
+        cmd: Cmd.Hello,
+        capabilities: { secretSessionVersion: version },
+      })
+      await helper.setEnabled(true)
+      await expect(helper.startPairing(false)).rejects.toMatchObject({
+        code: "apple.unsupported",
+      })
+      expect(port.request).toHaveBeenCalledOnce()
+    },
+  )
+})
+
 describe("HelperSession.startPairing", () => {
   it("fails the pairing with a code when the helper's reply cannot be read", async () => {
     const fake = sessionWithFakeHelper()
@@ -130,15 +186,84 @@ describe("HelperSession.cancelPairing", () => {
 
 describe("HelperSession.onCodesChanged", () => {
   it("passes on the helper's word that its verification codes changed", () => {
-    const { helper, unsolicited } = sessionWithFakeHelper()
+    const { helper, notify } = sessionWithFakeHelper()
     const listener = vi.fn()
+    const notifications = vi.fn()
+    const unsubscribe = helper.onNotification(notifications)
     helper.onCodesChanged(listener)
-    unsolicited({ cmd: Cmd.OneTimeCodeAvailable })
+    notify(Cmd.ReloginNeeded)
+    notify(Cmd.OneTimeCodeAvailable)
+    unsubscribe()
+    notify(Cmd.PasswordsDisabled)
     expect(listener).toHaveBeenCalledTimes(1)
+    expect(notifications.mock.calls).toEqual([
+      [Cmd.ReloginNeeded],
+      [Cmd.OneTimeCodeAvailable],
+    ])
   })
 })
 
 describe("HelperSession raw requests", () => {
+  it("passes only known action numbers, presence flags and frame counts to port diagnostics", async ({
+    onTestFinished,
+  }) => {
+    const { helper, port } = sessionWithFakeHelper()
+    diagnostics?.setRecording(true)
+    onTestFinished(() => {
+      diagnostics?.setRecording(false)
+      diagnostics?.clear()
+    })
+    await helper.setEnabled(true)
+    Object.assign(helper, {
+      session: {
+        seal: async () => "fixture",
+        open: async () => ({ STATUS: 0 }),
+      },
+    })
+    const cmd = Cmd.GetOneTimeCodes
+    const query = { cmd, qid: "fixture-only" }
+    const options = { timeoutMs: 15000 }
+    port.request.mockResolvedValue({ cmd, payload: { SMSG: "reply" } })
+    await helper.exchange(
+      query,
+      {
+        ACT: 5,
+        username: "fixture-only",
+        TYPE: "fixture-only",
+        URL: "example.test",
+        frameURLs: ["first.example.test", "second.example.test"],
+      },
+      options,
+    )
+    expect(port.request).toHaveBeenLastCalledWith(
+      { cmd, payload: expect.any(String) },
+      {
+        ...options,
+        tagged: true,
+        ...(__KEYWARD_DEBUG__ && {
+          queryActivity: {},
+          stats: { action: 5, hasUsername: true, hasUrl: true, frames: 2 },
+        }),
+      },
+    )
+    await helper.exchange(
+      query,
+      { ACT: 1234, frameURLs: "fixture-only" },
+      options,
+    )
+    expect(port.request).toHaveBeenLastCalledWith(
+      { cmd, payload: expect.any(String) },
+      {
+        ...options,
+        tagged: true,
+        ...(__KEYWARD_DEBUG__ && {
+          queryActivity: {},
+          stats: { hasUsername: false, hasUrl: false },
+        }),
+      },
+    )
+  })
+
   it.each([{ url: "outer.example.test" }, {}])(
     "seals only the query body and keeps %o on the native message",
     async (outer) => {
@@ -161,6 +286,10 @@ describe("HelperSession raw requests", () => {
         { timeoutMs: 15000 },
       )
 
+      expect(port.request.mock.lastCall?.[1]).toStrictEqual({
+        timeoutMs: 15000,
+        tagged: true,
+      })
       expect(seal.mock.calls).toStrictEqual([
         [{ ACT: 5, URL: "inner.example.test" }],
       ])

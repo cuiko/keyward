@@ -38,9 +38,9 @@ interface Envelope {
   payload: unknown
 }
 
-type Reply<T> =
-  | { ok: true; value: T }
-  | { ok: false; error: string; code: string }
+type Reply =
+  | { ok: true; value: unknown }
+  | { ok: false; error: string; code: ErrorCode }
 
 export class RequestError extends Error {
   constructor(
@@ -57,6 +57,9 @@ type ApiShape = Record<string, { payload: object | null; result: unknown }>
 export type Sender = Browser.runtime.MessageSender & {
   kind: SenderKind
   panelWindowId?: number
+  activityId?: number
+  /** Request-local debug feedback only. This never changes the reply sent to the page. */
+  menuDismissed?: boolean
 }
 
 /**
@@ -97,101 +100,143 @@ export function senderKind(
   return null
 }
 
-export function serveRequests<Api extends ApiShape>(
-  handlers: Handlers<Api>,
-  errorCode: (error: unknown) => ErrorCode,
-): void {
-  browser.runtime.onMessage.addListener(
-    (message: unknown, sender, sendResponse) => {
-      if (!isEnvelope(message)) return false
-      // Own entries only: a type such as "constructor" must not find what every object inherits.
-      const entry = Object.hasOwn(handlers, message.type)
-        ? handlers[message.type as keyof Api]
-        : undefined
-      // A page built after this background can ask for requests it does not know. Saying so, rather
-      // than not answering, lets the page do without the feature.
-      if (!entry) {
-        sendResponse(errorReply("Unsupported request", "unsupported"))
-        return false
-      }
-      const kind = senderKind(sender)
-      if (!kind || !entry.allow.includes(kind)) {
-        sendResponse(errorReply("Not allowed", "forbidden"))
-        return false
-      }
-      const context: Sender = { ...sender, kind }
-      if (
-        kind === "popup" &&
-        sender.url &&
-        new URL(sender.url).pathname === SIDE_PANEL_PATH
-      ) {
-        const id = message.panelWindowId
-        if (typeof id !== "number" || !Number.isInteger(id) || id < 0) {
-          sendResponse(errorReply("Missing panel window", "forbidden"))
-          return false
-        }
-        context.panelWindowId = id
-      }
-      Promise.resolve()
-        .then(() => entry.handle(fieldsOf(message.payload), context))
-        .then(
-          (value) =>
-            sendResponse({
-              ok: true,
-              value: value ?? null,
-            } satisfies Reply<unknown>),
-          (error: unknown) =>
-            sendResponse(
-              errorReply(
-                error instanceof Error ? error.message : String(error),
-                errorCode(error),
-              ),
-            ),
-        )
-      return true
-    },
-  )
-}
-
-export async function sendRequest<
-  Api extends ApiShape,
-  K extends keyof Api & string,
->(
-  type: K,
-  payload: Api[K]["payload"],
-  panelWindowId?: Promise<number | undefined>,
-): Promise<Api[K]["result"]> {
-  const envelope: Envelope = { keyward: 1, type, payload }
-  let reply: Reply<Api[K]["result"]> | undefined
-  try {
-    if (panelWindowId !== undefined)
-      envelope.panelWindowId = await panelWindowId
-    reply = await browser.runtime.sendMessage(envelope)
-  } catch (error) {
-    // Chrome rejects the message when the background stops before it answers, as when its service
-    // worker is stopped during the request.
-    const reason = error instanceof Error ? error.message : String(error)
-    throw new RequestError(reason, "interrupted")
+/** Each accepted connection owns exactly one cleanup callback. */
+export type PortHandlers = Record<
+  string,
+  {
+    allow: SenderKind
+    connect: (port: Browser.runtime.Port) => () => void
   }
-  if (!reply)
-    throw new RequestError("No response from the background", "noResponse")
-  if (!reply.ok) throw new RequestError(reply.error, reply.code)
-  return reply.value
+>
+
+/** Runs after sender authorization. The handler remains responsible for validating fields. */
+export type RequestMiddleware = (
+  request: { type: string; sender: Sender; fields: Record<string, unknown> },
+  next: () => unknown,
+) => unknown
+
+/** Routes only Keyward requests. Offscreen documents and content scripts have their own channels. */
+export class RequestRouter<Api extends ApiShape> {
+  constructor(
+    private readonly handlers: Handlers<Api>,
+    private readonly errorCode: (error: unknown) => ErrorCode,
+    private readonly middleware?: RequestMiddleware,
+  ) {}
+
+  listen(ports: PortHandlers = {}): () => void {
+    const onConnect = (port: Browser.runtime.Port) => {
+      const route = Object.hasOwn(ports, port.name)
+        ? ports[port.name]
+        : undefined
+      if (!route) return
+      if (!port.sender || senderKind(port.sender) !== route.allow) {
+        port.disconnect()
+        return
+      }
+      port.onDisconnect.addListener(route.connect(port))
+    }
+    const hasPorts = Object.keys(ports).length > 0
+    browser.runtime.onMessage.addListener(this.receive)
+    if (hasPorts) browser.runtime.onConnect.addListener(onConnect)
+    return () => {
+      browser.runtime.onMessage.removeListener(this.receive)
+      if (hasPorts) browser.runtime.onConnect.removeListener(onConnect)
+    }
+  }
+
+  private readonly receive = (
+    message: unknown,
+    sender: Browser.runtime.MessageSender,
+    respond: (reply: Reply) => void,
+  ): boolean => {
+    if (
+      !isRecord(message) ||
+      message.keyward !== 1 ||
+      typeof message.type !== "string"
+    )
+      return false
+
+    // A newer view can ask an older worker for an operation it does not implement.
+    const { type, payload } = message
+    const handler = Object.hasOwn(this.handlers, type)
+      ? this.handlers[type]
+      : undefined
+    if (!handler) {
+      respond({ ok: false, error: "Unsupported request", code: "unsupported" })
+      return false
+    }
+    const kind = senderKind(sender)
+    if (!kind || !handler.allow.includes(kind)) {
+      respond({ ok: false, error: "Not allowed", code: "forbidden" })
+      return false
+    }
+
+    const context: Sender = { ...sender, kind }
+    if (
+      kind === "popup" &&
+      sender.url &&
+      new URL(sender.url).pathname === SIDE_PANEL_PATH
+    ) {
+      const id = message.panelWindowId
+      if (typeof id !== "number" || !Number.isInteger(id) || id < 0) {
+        respond({ ok: false, error: "Missing panel window", code: "forbidden" })
+        return false
+      }
+      context.panelWindowId = id
+    }
+    const fields = isRecord(payload) ? payload : {}
+    const invoke = () => handler.handle(fields, context)
+    // Chrome keeps this particular response channel open only when the listener returns true.
+    Promise.resolve()
+      .then(() =>
+        this.middleware
+          ? this.middleware({ type, sender: context, fields }, invoke)
+          : invoke(),
+      )
+      .then(
+        (value) => respond({ ok: true, value: value ?? null }),
+        (error: unknown) =>
+          respond({
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+            code: this.errorCode(error),
+          }),
+      )
+    return true
+  }
 }
 
-/** A payload that is not an object reads as one without fields, so handlers can always destructure it. */
-function fieldsOf(payload: unknown): Record<string, unknown> {
-  return isRecord(payload) ? payload : {}
-}
-
-function errorReply(error: string, code: ErrorCode): Reply<never> {
-  return { ok: false, error, code }
-}
-
-function isEnvelope(message: unknown): message is Envelope {
-  return (
-    isRecord(message) &&
-    message.keyward === 1 &&
-    typeof message.type === "string"
-  )
+/** Bind an API once, so every call infers its payload and result from the operation name. */
+export function createRequestClient<Api extends ApiShape>(
+  panelWindowId?: Promise<number | undefined>,
+) {
+  return async function request<K extends keyof Api & string>(
+    type: K,
+    payload: Api[K]["payload"],
+  ): Promise<Api[K]["result"]> {
+    const envelope: Envelope = { keyward: 1, type, payload }
+    let reply: unknown
+    try {
+      if (panelWindowId !== undefined)
+        envelope.panelWindowId = await panelWindowId
+      reply = await browser.runtime.sendMessage(envelope)
+    } catch (error) {
+      // A stopped worker may have completed the operation. Do not retry it automatically.
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new RequestError(reason, "interrupted")
+    }
+    if (reply === undefined || reply === null)
+      throw new RequestError("No response from the background", "noResponse")
+    if (isRecord(reply)) {
+      if (reply.ok === true && Object.hasOwn(reply, "value")) return reply.value
+      // Preserve error codes introduced by a newer worker.
+      if (
+        reply.ok === false &&
+        typeof reply.error === "string" &&
+        typeof reply.code === "string"
+      )
+        throw new RequestError(reply.error, reply.code)
+    }
+    throw new RequestError("Invalid response from the background", "internal")
+  }
 }

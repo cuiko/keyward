@@ -418,7 +418,7 @@ describe("a save whose outcome the reply does not tell", () => {
         username: "someone@example.com",
         password: "changed-password",
       }),
-    ).resolves.toBe("item-1")
+    ).resolves.toEqual({ loginId: "item-1", confirmed: true })
     expect(changes).toBe(1)
   })
 
