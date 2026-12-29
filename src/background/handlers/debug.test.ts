@@ -65,30 +65,33 @@ describe("debug protocol handler", () => {
     expect(cancel(plain, sender)).toBe(false)
   })
 
-  it("keeps the supplied query parameters and non-success response intact", async () => {
-    const { send, helper } = setup()
-    const body = { ACT: 5, URL: "example.test", extra: [1, 2] }
-    await expect(
-      send(
-        {
-          kind: "rawQuery",
-          cmd: 4,
-          qid: "custom",
-          url: "example.test",
-          body,
-          requestId: "req-query",
-          timeoutMs: 15000,
-          replyCmd: 8,
-        },
-        sender,
-      ),
-    ).resolves.toEqual({ STATUS: 31, detail: "test" })
-    expect(helper.exchange).toHaveBeenCalledWith(
-      { cmd: 4, qid: "custom", url: "example.test" },
-      body,
-      expect.objectContaining({ timeoutMs: 15000, replyCmd: 8 }),
-    )
-  })
+  it.each([{ url: "outer.example.test" }, {}])(
+    "keeps query fields separate and returns non-success replies with %o",
+    async (outer) => {
+      const { send, helper } = setup()
+      const body = { ACT: 5, URL: "example.test", extra: [1, 2] }
+      await expect(
+        send(
+          {
+            kind: "rawQuery",
+            cmd: 4,
+            qid: "custom",
+            ...outer,
+            body,
+            requestId: "req-query",
+            timeoutMs: 15000,
+            replyCmd: 8,
+          },
+          sender,
+        ),
+      ).resolves.toEqual({ STATUS: 31, detail: "test" })
+      expect(helper.exchange.mock.calls[0]).toStrictEqual([
+        { cmd: 4, qid: "custom", ...outer },
+        { ACT: 5, URL: "example.test", extra: [1, 2] },
+        expect.objectContaining({ timeoutMs: 15000, replyCmd: 8 }),
+      ])
+    },
+  )
 
   it("cancels only the caller's active request and releases its ID", async () => {
     const { send, cancel, helper } = setup()

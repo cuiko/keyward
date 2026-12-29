@@ -107,16 +107,23 @@ it.runIf(debug)(
       await capture(page, "field-help")
       await command.hover()
       await actionHint.waitFor({ state: "hidden" })
-      await button("外层 URL · 说明").press("Enter")
-      await page.getByText(/这里的修改不会同步/).waitFor()
+      await button("Helper 消息 url · 说明").press("Enter")
+      await page.getByText(/两个字段独立编辑/).waitFor()
+      await capture(page, "url-help-zh")
       await page.keyboard.press("Escape")
-      await page.getByText(/这里的修改不会同步/).waitFor({ state: "hidden" })
+      await page.getByText(/两个字段独立编辑/).waitFor({ state: "hidden" })
       expect(await button("格式化").count()).toBe(0)
       expect(await formAct.inputValue()).toBe("5")
       await formUrl.fill("form.example.test")
       expect(
-        await page.getByLabel("外层 URL", { exact: true }).inputValue(),
+        await page.getByLabel("Helper 消息 url", { exact: true }).inputValue(),
       ).toBe("example.test")
+      await capture(page, "url-mismatch-zh")
+      await button("用 body.URL 填入外层").click()
+      expect(
+        await page.getByLabel("Helper 消息 url", { exact: true }).inputValue(),
+      ).toBe("form.example.test")
+      expect(await button("用 body.URL 填入外层").count()).toBe(0)
       await button("JSON").click()
       expect(await body.inputValue()).toContain("form.example.test")
       await body.fill('{"ACT":7,"URL":"json.example.test"}')
@@ -436,7 +443,7 @@ it.runIf(debug)(
       expect(await send.isDisabled()).toBe(true)
       expect(await values.first().getAttribute("aria-invalid")).toBe("true")
       expect(await keys.first().getAttribute("aria-invalid")).toBeNull()
-      await input("外层 URL").fill("outer.example.test")
+      await input("Helper 消息 url").fill("outer.example.test")
       await values.nth(1).fill("inner.example.test")
       await values.nth(1).press("Control+Enter")
       await button("JSON").click()
@@ -668,12 +675,90 @@ describe.runIf(debug)("protocol editor scenarios", () => {
     expect(helper.queries).toEqual([])
   })
 
+  it("aligns the outer url only on demand, leaving the JSON intact and previously sent queries unchanged", async () => {
+    await pair()
+    await button("JSON").click()
+    const outer = input("Top-level url")
+    const body = input("Request body")
+    const json = '{"URL":"inner.example.test", "ACT":5, "extra":[false,0]}'
+    const align = button("Set url from body.URL")
+    await body.fill(json)
+    await align.click()
+    expect(await outer.inputValue()).toBe("inner.example.test")
+    expect(
+      await outer.evaluate((node) => node === document.activeElement),
+    ).toBe(true)
+    expect(await body.inputValue()).toBe(json)
+    expect(helper.queries).toEqual([])
+    await outer.fill("outer.example.test")
+    await button("Send").click()
+    const first = logs().first()
+    await first.getByText(/No matches/).waitFor()
+    await first.getByText(/url ≠ body.URL/).waitFor()
+    await first
+      .getByRole("button", { name: "Message to Helper · Help" })
+      .click()
+    await page.getByText(/encrypted body \(SMSG\)/).waitFor()
+    await page.keyboard.press("Escape")
+    await outer.fill("")
+    await button("Preview").click()
+    const preview = page.getByRole("region", { name: "Request preview" })
+    await preview.getByText(/without a top-level url/).waitFor()
+    expect(
+      JSON.parse((await preview.locator("code").textContent()) ?? "null"),
+    ).toEqual({
+      cmd: 4,
+      qid: "CmdGetLoginNames4URL",
+      body: JSON.parse(json),
+    })
+    await page.setViewportSize({ width: 390, height: 780 })
+    await align.click()
+    expect(await outer.inputValue()).toBe("inner.example.test")
+    await outer.fill("")
+    await preview.getByText(/without a top-level url/).waitFor()
+    await capture(page, "url-omitted")
+    await page.setViewportSize({ width: 1280, height: 760 })
+    await button("Send").click()
+    await first.getByText(/No matches/).waitFor()
+    await first.getByRole("button", { name: /Compare with/ }).click()
+    await first.getByText("Removed url", { exact: true }).waitFor()
+    await capture(page, "url-removed")
+    const original = logs().last()
+    await original.getByRole("button").first().click()
+    expect(
+      JSON.parse(
+        (await original
+          .locator('code[data-direction="request"]')
+          .textContent()) ?? "null",
+      ),
+    ).toMatchObject({
+      url: "outer.example.test",
+      body: JSON.parse(json),
+    })
+    for (const invalid of [
+      "{",
+      '{"URL":false}',
+      '{"URL":""}',
+      '{"URL":"first\\nsecond"}',
+      '{"url":"other.example.test"}',
+    ]) {
+      await body.fill(invalid)
+      expect(await align.count()).toBe(0)
+    }
+    await page.getByRole("combobox", { name: "Method" }).click()
+    await page.getByRole("option", { name: /CmdSetPassword/ }).click()
+    await body.fill('{"URL":"saved.example.test","NURL":"new.example.test"}')
+    expect(await align.count()).toBe(0)
+    expect(await outer.inputValue()).toBe("")
+    expect(helper.queries).toEqual([4, 4])
+  })
+
   it("selects any method directly, restores each draft and compares repeated requests", async () => {
     await pair()
     const method = page.getByRole("combobox", { name: "Method", exact: true })
     const chosen = (name: RegExp) => page.getByRole("option", { name })
     await input("Value").nth(1).fill("first.example.test")
-    await page.getByText(/Outer URL and body.URL differ/).waitFor()
+    await page.getByText(/url and body.URL differ/).waitFor()
     await button("Send").click()
     await logs()
       .first()
@@ -806,10 +891,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       .first()
       .getByRole("button", { name: /Compare with/ })
       .click()
-    await logs()
-      .first()
-      .getByText("No response was available for one of these requests.")
-      .waitFor()
+    await logs().first().getByText("Both requests were cancelled.").waitFor()
     expect(
       await logs().first().getByText("Response", { exact: true }).count(),
     ).toBe(0)
@@ -848,7 +930,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       alsoFor: [`${site}:${8000 + index}`],
       password: "fixture-only",
     }))
-    await input("Outer URL").fill("outer.example.test")
+    await input("Top-level url").fill("outer.example.test")
     await input("Value").nth(1).fill(site)
     await button("Send").click()
     const result = logs().first().locator('code[data-direction="response"]')
@@ -911,7 +993,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
       .first()
       .getByText(/previous-session/)
       .waitFor()
-    await input("Outer URL").fill("edited.example.test")
+    await input("Top-level url").fill("edited.example.test")
     await button("Plain").click()
     await input("Value").fill("other-draft")
     await button("Query").click()
@@ -922,7 +1004,7 @@ describe.runIf(debug)("protocol editor scenarios", () => {
     expect(await page.locator("main").textContent()).not.toContain(
       "previous-session",
     )
-    expect(await input("Outer URL").inputValue()).toBe("example.test")
+    expect(await input("Top-level url").inputValue()).toBe("example.test")
     await button("Plain").click()
     expect(await input("Value").inputValue()).not.toBe("other-draft")
     await pair()

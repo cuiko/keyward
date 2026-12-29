@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
+import { randomBytes } from "@/lib/bytes"
 import type { HelperMessage, HelperPortEvents } from "./helper-port"
 import { HelperSession, needsSetup } from "./helper-session"
-import { Cmd, decodePake, encodePake } from "./protocol"
+import { Cmd, decodePake, encodePake, SecureSession } from "./protocol"
+import { BinaryCodec } from "./srp"
 
 /**
  * A session over a fake port. The fake helper answers the hello and the first handshake message,
@@ -137,6 +139,45 @@ describe("HelperSession.onCodesChanged", () => {
 })
 
 describe("HelperSession raw requests", () => {
+  it.each([{ url: "outer.example.test" }, {}])(
+    "seals only the query body and keeps %o on the native message",
+    async (outer) => {
+      const { helper, port } = sessionWithFakeHelper()
+      await helper.setEnabled(true)
+      const session = await SecureSession.create(
+        "0x01",
+        new BinaryCodec(false),
+        randomBytes(32),
+      )
+      Object.assign(helper, { session })
+      const seal = vi.spyOn(session, "seal")
+      vi.spyOn(session, "open").mockResolvedValue({ STATUS: 0 })
+      const cmd = Cmd.GetLoginNamesForUrl
+      port.request.mockResolvedValueOnce({ cmd, payload: { SMSG: "reply" } })
+
+      await helper.exchange(
+        { cmd, qid: "custom", ...outer },
+        { ACT: 5, URL: "inner.example.test" },
+        { timeoutMs: 15000 },
+      )
+
+      expect(seal.mock.calls).toStrictEqual([
+        [{ ACT: 5, URL: "inner.example.test" }],
+      ])
+      const message = port.request.mock.lastCall?.[0]
+      expect(message).toStrictEqual({
+        cmd,
+        ...outer,
+        payload: expect.any(String),
+      })
+      expect(JSON.parse(String(message?.payload))).toStrictEqual({
+        QID: "custom",
+        SMSG: await seal.mock.results[0]?.value,
+      })
+      expect(JSON.stringify(message)).not.toContain("inner.example.test")
+    },
+  )
+
   it.each([
     [9, "locked"],
     [31, "apple.query"],

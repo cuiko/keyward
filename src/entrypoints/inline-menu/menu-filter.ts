@@ -1,7 +1,7 @@
 import type { VaultView } from "@/background/api"
 import { searchMatcher } from "@/lib/search-text"
 
-/** The logins whose title, username or site match the menu's own filter; other vaults stay. */
+/** Match the menu's own filter against the title, username and all saved hosts. */
 export function vaultsMatchingFilter(
   vaults: readonly VaultView[],
   filter: string,
@@ -10,7 +10,11 @@ export function vaultsMatchingFilter(
   return vaults.flatMap((vault) => {
     if (vault.status !== "ready") return [vault]
     const logins = vault.logins.filter((login) =>
-      matches([login.title, login.username, login.host ?? ""].join("\n")),
+      matches(
+        [login.title, login.username, login.host, ...(login.hosts ?? [])].join(
+          "\n",
+        ),
+      ),
     )
     return logins.length ? [{ ...vault, logins }] : []
   })

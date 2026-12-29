@@ -26,14 +26,11 @@ function parameters(request: ProtocolRequest) {
   }
   if (request.kind === "rawPlain")
     return { ...settings, message: request.message }
-  return { ...settings, url: request.url, body: request.body }
-}
-
-function result(entry: Entry) {
-  if (entry.status === "success" && isRecord(entry.response))
-    return entry.response
-  if (entry.status === "error") return entry.error
-  return {}
+  return {
+    ...settings,
+    ...(request.url === undefined ? {} : { url: request.url }),
+    body: request.body,
+  }
 }
 
 export type Change = { field: string; kind: "added" | "removed" | "changed" }
@@ -73,10 +70,11 @@ export function comparison(previous: Entry, current: Entry) {
     parameters(current.request),
   )
   const response =
-    previous.status === "success" && current.status === "success"
-      ? changes(result(previous), result(current))
+    previous.status === "success" &&
+    current.status === "success" &&
+    isRecord(previous.response) &&
+    isRecord(current.response)
+      ? changes(previous.response, current.response)
       : undefined
-  if (response && current.status !== previous.status)
-    response.unshift({ field: "transport.status", kind: "changed" })
   return { request, response }
 }

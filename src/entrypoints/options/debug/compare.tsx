@@ -51,10 +51,15 @@ export function Compare({
       {diff && (
         <div className="flex flex-col gap-2 px-2 pt-2 pb-1 text-xs">
           <Changes title={text.request} fields={diff.request} />
-          {diff.response && entry.request.kind !== "rawPost" ? (
+          {diff.response && (
             <Changes title={text.response} fields={diff.response} />
-          ) : (
-            <p className="text-muted-foreground">{text.noResponseComparison}</p>
+          )}
+          {!diff.response && entry.request.kind !== "rawPost" && (
+            <p className="text-muted-foreground">
+              {previous.status === "cancelled" && entry.status === "cancelled"
+                ? text.bothCancelled
+                : text.noResponseComparison}
+            </p>
           )}
         </div>
       )}

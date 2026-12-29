@@ -222,13 +222,37 @@ describe("AppleProvider.search", () => {
   })
 
   it("finds an address when the saved site includes a port", async () => {
-    const { apple } = providerListing((host) =>
-      host === "192.0.2.10"
-        ? listing(["test-user", "192.0.2.10:8881"])
-        : listing(),
+    const apple = new AppleProvider()
+    vi.spyOn(apple.helper, "ensureConnected").mockResolvedValue()
+    vi.spyOn(apple.helper, "query").mockResolvedValue({
+      STATUS: 0,
+      Entries: [{ USR: "test-user", sites: ["192.0.2.10:8881"] }],
+    })
+    const { logins } = await apple.search("apple", "192.0.2.10")
+    expect(logins).toMatchObject([
+      { id: loginId("test-user", "192.0.2.10"), host: "192.0.2.10" },
+    ])
+  })
+
+  it("keeps both logins when a username and a secondary IP address are shared", async () => {
+    const apple = new AppleProvider()
+    const hosts = ["first.example.test", "second.example.test"]
+    vi.spyOn(apple.helper, "ensureConnected").mockResolvedValue()
+    vi.spyOn(apple.helper, "query").mockResolvedValue({
+      STATUS: 0,
+      Entries: hosts.map((host) => ({
+        USR: "test-user",
+        sites: [host, "192.0.2.10:8881"],
+      })),
+    })
+    const { logins } = await apple.search("apple", "192.0.2.10")
+    expect(logins).toMatchObject(
+      hosts.map((host) => ({
+        id: loginId("test-user", host),
+        host,
+        hosts: [host, "192.0.2.10"],
+      })),
     )
-    const result = await apple.search("apple", "192.0.2.10")
-    expect(result.logins.map((login) => login.username)).toEqual(["test-user"])
   })
 
   it("does not treat arbitrary search text as a website", async () => {
@@ -713,6 +737,31 @@ describe("AppleProvider.details", () => {
 })
 
 describe("AppleProvider.credential", () => {
+  it("refuses different passwords for the same username and IP on different ports", async () => {
+    fakeBrowser.reset()
+    const apple = new AppleProvider()
+    const page = new URL("https://192.0.2.10:8881/")
+    vi.spyOn(apple.helper, "query").mockImplementation(async ({ cmd }) => ({
+      STATUS: 0,
+      Entries: [8881, 8882].map((port) => ({
+        USR: "test-user",
+        sites: [`192.0.2.10:${port}`],
+        ...(cmd === Cmd.GetPasswordForLoginName ? { PWD: `test-${port}` } : {}),
+      })),
+    }))
+    const logins = await apple.logins("apple", page, { withoutCodes: true })
+    expect(logins).toHaveLength(1)
+    const [login] = logins
+    if (!login) throw new Error("Expected a test login")
+    for (const context of [page, null]) {
+      await expect(
+        apple.credential("apple", login.id, context),
+      ).rejects.toMatchObject({
+        code: "apple.passwordMismatch",
+      })
+    }
+  })
+
   it("rechecks the selected host even when Passwords changes the order and format of its sites", async () => {
     fakeBrowser.reset()
     const apple = new AppleProvider()

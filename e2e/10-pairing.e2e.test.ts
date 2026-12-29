@@ -73,6 +73,49 @@ describe("Passwords through its helper", () => {
     return { page, field, frame, row }
   }
 
+  it("finds an alternate IP in both the page filter and the Passwords search", async () => {
+    const address = "192.0.2.40"
+    passwords.logins = Array.from({ length: 6 }, (_, index) => ({
+      username: `user-${index}`,
+      site: `service-${index}.example.test`,
+      alsoFor: index === 1 ? ["localhost", address] : ["localhost"],
+      password: "fixture-only",
+    }))
+    await pairPasswords(extension)
+    const { frame, row, field } = await openMenu(
+      "/login",
+      "#username",
+      "user-1",
+    )
+    const filter = frame.getByPlaceholder("Filter logins…")
+    await filter.fill(address, { timeout: 5000 })
+    await row.waitFor({ timeout: 5000 })
+    await expect
+      .poll(() => frame.getByRole("menuitem", { name: /user-/ }).count())
+      .toBe(1)
+    expect(await field.inputValue()).toBe("")
+    const popup = await extension.openExtensionPage("popup.html?window=1")
+    popup.setDefaultTimeout(5000)
+    const search = popup.getByRole("searchbox")
+    for (const query of [
+      address,
+      `${address}:8443`,
+      `https://${address}:8443/login`,
+    ]) {
+      await search.fill(query)
+      await popup
+        .getByRole("button", { name: /user-1/ })
+        .first()
+        .waitFor()
+      await search.fill("missing.example.test")
+      await popup
+        .getByRole("button", { name: /user-1/ })
+        .first()
+        .waitFor({ state: "hidden" })
+    }
+    expect(passwords.queries).not.toContain(Cmd.GetPasswordForLoginName)
+  })
+
   it("returns to the original password field after pairing without filling it", async () => {
     const { page, field, frame, row } = await openMenu(
       "/login",

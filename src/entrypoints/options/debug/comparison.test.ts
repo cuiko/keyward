@@ -41,6 +41,21 @@ it("matches the last request with the same transport, command and QID", () => {
   expect(previousExchange(entries, 2)).toBeUndefined()
 })
 
+it("reports an omitted outer url separately from changes to body.URL", () => {
+  const first = exchange(1, { URL: "first.example.test" })
+  const next = exchange(2, { URL: "second.example.test" })
+  if (next.request.kind !== "rawQuery") throw new Error("Expected a query")
+  delete next.request.url
+  expect(comparison(first, next)?.request).toEqual([
+    { kind: "removed", field: "url" },
+    { kind: "changed", field: "body.URL" },
+  ])
+  expect(comparison(next, first)?.request).toContainEqual({
+    kind: "added",
+    field: "url",
+  })
+})
+
 it("identifies changes separately without duplicating values or counting reordered keys", () => {
   const first = exchange(1, {
     URL: "first.example.test",

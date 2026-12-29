@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import type { FieldRow } from "./message-fields"
 import {
   bodyFromFormFields,
@@ -18,20 +18,19 @@ import {
 type Mode = "form" | "json"
 type EditorDraft = Omit<Draft, "json"> & { body: string | FieldRow[] }
 
-function rows(json: string, kind: Transport, cmd: string): FieldRow[] {
-  return formDefaults(json, methodFor(kind, cmd)?.optionalField).map(
-    (field) => ({
-      ...field,
-      id: crypto.randomUUID(),
-    }),
-  )
+function rows(json: string, optional?: FormField["suggestion"]): FieldRow[] {
+  return formDefaults(json, optional).map((field) => ({
+    ...field,
+    id: crypto.randomUUID(),
+  }))
 }
 
 function template(kind: Transport, cmd: string, mode: Mode): EditorDraft {
   const { json, ...fields } = draftFor(kind, cmd)
   return {
     ...fields,
-    body: mode === "form" ? rows(json, kind, cmd) : json,
+    body:
+      mode === "form" ? rows(json, methodFor(kind, cmd)?.optionalField) : json,
   }
 }
 
@@ -53,12 +52,12 @@ function first(kind: Transport) {
 }
 
 export function useDraft() {
-  const chosen = useRef({
+  const [chosen, setChosen] = useState({
     rawQuery: first("rawQuery"),
     rawPlain: first("rawPlain"),
     rawPost: first("rawPost"),
   })
-  // Cache only when leaving a method. A manually changed command belongs in the custom slot.
+  // Each transport has one custom draft in addition to its explicitly selected templates.
   const saved = useRef(new Map<string, EditorDraft>())
   const [draft, setDraft] = useState(() =>
     template("rawQuery", first("rawQuery"), "form"),
@@ -66,12 +65,18 @@ export function useDraft() {
   const [error, setError] = useState<DraftError | null>(null)
   const { kind } = draft
   const mode: Mode = typeof draft.body === "string" ? "json" : "form"
-  const { json, issue } = readBody(draft.body)
-  const method = methodFor(kind, draft.cmd)
+  const { json, issue } = useMemo(() => readBody(draft.body), [draft.body])
+  const method = methodFor(kind, chosen[kind])
   const selected =
-    kind !== "rawQuery" || method?.name === draft.qid ? method : undefined
+    draft.cmd === chosen[kind] &&
+    (kind !== "rawQuery" || method?.name === draft.qid)
+      ? method
+      : undefined
 
   function update(change: Partial<EditorDraft>) {
+    // Keep the template's last edit before a manual command or QID change forks it.
+    if (selected && ("cmd" in change || "qid" in change))
+      saved.current.set(`${kind}:${draft.cmd}`, draft)
     setDraft((current) => ({ ...current, ...change }))
     if (
       error &&
@@ -81,9 +86,9 @@ export function useDraft() {
   }
 
   function select(cmd: string, next: Transport = kind) {
-    chosen.current[kind] = selected ? draft.cmd : ""
-    saved.current.set(`${kind}:${chosen.current[kind]}`, draft)
-    chosen.current[next] = cmd
+    const current = selected ? draft.cmd : ""
+    saved.current.set(`${kind}:${current}`, draft)
+    setChosen({ ...chosen, [kind]: current, [next]: cmd })
     const previous = saved.current.get(`${next}:${cmd}`)
     setDraft(previous ?? template(next, cmd, next === kind ? mode : "form"))
     setError(null)
@@ -100,7 +105,7 @@ export function useDraft() {
     }
   }
 
-  function preview() {
+  const prepared = useMemo(() => {
     if (json === null) return null
     try {
       return toRequest({ ...draft, json })
@@ -108,9 +113,8 @@ export function useDraft() {
       if (!(failure instanceof DraftError)) throw failure
       return failure
     }
-  }
+  }, [draft, json])
 
-  const prepared = preview()
   return {
     kind,
     draft,
@@ -121,8 +125,8 @@ export function useDraft() {
     update,
     select,
     preview: prepared instanceof DraftError ? null : prepared,
-    changeKind: (next: Transport) => select(chosen.current[next], next),
-    reset: () => update(template(kind, chosen.current[kind], mode)),
+    changeKind: (next: Transport) => select(chosen[next], next),
+    reset: () => update(template(kind, chosen[kind], mode)),
     addOptional({ key, value }: NonNullable<FormField["suggestion"]>) {
       validate((source) => {
         const body = parseBody(source)
@@ -134,7 +138,8 @@ export function useDraft() {
       if (next !== mode)
         validate((value) =>
           update({
-            body: next === "form" ? rows(value, kind, draft.cmd) : value,
+            body:
+              next === "form" ? rows(value, selected?.optionalField) : value,
           }),
         )
     },

@@ -128,6 +128,22 @@ it("keeps a manually edited command separate from the known template", () => {
   expect(draft.current.preview).toMatchObject({ cmd: 42, qid: "Custom" })
 })
 
+it("preserves both URL drafts when typed identifiers match another template", () => {
+  const draft = openDraft("rawQuery")
+  act(() => draft.current.update({ url: "listing.example.test" }))
+  act(() => draft.current.select("5"))
+  act(() => draft.current.update({ url: "lookup.example.test" }))
+  act(() => draft.current.update({ cmd: "4", qid: "CmdGetLoginNames4URL" }))
+  expect(draft.current.selected).toBeUndefined()
+  act(() => draft.current.update({ url: "custom.example.test" }))
+  act(() => draft.current.select("4"))
+  expect(draft.current.draft.url).toBe("listing.example.test")
+  act(() => draft.current.select("5"))
+  expect(draft.current.draft.url).toBe("lookup.example.test")
+  act(() => draft.current.select(""))
+  expect(draft.current.draft.url).toBe("custom.example.test")
+})
+
 it.each([
   ["rawPost", "13", "searchQueryURL"],
   ["rawQuery", "17", "username"],

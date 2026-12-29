@@ -1,5 +1,17 @@
 # Keyward changelog
 
+## [1.13.3](https://github.com/vika2603/keyward/releases/tag/v1.13.3) · 2026-12-29
+
+### Finding logins in Passwords
+
+- The popup now accepts a host with a port or a full web address when searching Passwords. The lookup uses the host name.
+- The sign-in menu's filter now matches additional websites saved on a login, including IP addresses.
+
+### Settings and toolbar
+
+- When you choose two settings or site rules files in quick succession, the import prompt now shows the last file you chose.
+- The toolbar badge now uses a lighter orange.
+
 ## [1.13.2](https://github.com/vika2603/keyward/releases/tag/v1.13.2) · 2026-12-27
 
 ### Bitwarden sync and folders

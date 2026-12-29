@@ -1,8 +1,4 @@
-import hljs from "highlight.js/lib/core"
-import jsonLanguage from "highlight.js/lib/languages/json"
 import {
-  ArrowDownLeftIcon,
-  ArrowUpRightIcon,
   CheckIcon,
   ChevronRightIcon,
   CopyIcon,
@@ -10,14 +6,7 @@ import {
   HistoryIcon,
   Trash2Icon,
 } from "lucide-react"
-import {
-  memo,
-  type RefObject,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react"
+import { memo, type RefObject, useLayoutEffect, useRef, useState } from "react"
 import type { ProtocolRequest } from "@/background/api/debug"
 import { notifyError } from "@/components/keyward/notify"
 import { Button } from "@/components/ui/button"
@@ -38,56 +27,8 @@ import { Compare } from "./compare"
 import { previousExchange } from "./comparison"
 import { labels } from "./messages"
 import { templates } from "./request"
+import { displayRequest, Json, RequestJson, waitSettings } from "./request-json"
 import type { Entry, Protocol } from "./use-protocol"
-import "./json.css"
-
-hljs.registerLanguage("json", jsonLanguage)
-
-function Json({
-  title,
-  value,
-  outbound = false,
-  note,
-}: {
-  title: string
-  value: unknown
-  outbound?: boolean
-  note?: string
-}) {
-  const Direction = outbound ? ArrowUpRightIcon : ArrowDownLeftIcon
-  const markup = useMemo(
-    () =>
-      hljs.highlight(JSON.stringify(value, null, 2), { language: "json" })
-        .value,
-    [value],
-  )
-  return (
-    <div className={cn("min-w-0 px-4 py-3", !outbound && "bg-card")}>
-      <h3 className="mb-2 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-        <Direction
-          className={cn(
-            "size-3.5",
-            outbound ? "text-brand-ink" : "text-sky-700 dark:text-sky-300",
-          )}
-        />
-        {title}
-        {note && (
-          <span className="ml-auto font-normal text-muted-foreground tabular-nums">
-            {note}
-          </span>
-        )}
-      </h3>
-      <pre className="font-mono text-[13px] leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]">
-        <code
-          data-direction={outbound ? "request" : "response"}
-          className="debug-json"
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: highlight.js escapes the serialized JSON.
-          dangerouslySetInnerHTML={{ __html: markup }}
-        />
-      </pre>
-    </div>
-  )
-}
 
 const statusColors = {
   running: "text-brand-ink",
@@ -106,7 +47,12 @@ function summary(entry: Entry) {
     request.kind === "rawQuery"
       ? request.qid
       : templates[request.kind].find((item) => item.cmd === request.cmd)?.name
-  const site = request.kind === "rawQuery" ? request.url : undefined
+  let site: string | undefined
+  if (request.kind === "rawQuery" && request.url) {
+    const differs =
+      typeof request.body.URL === "string" && request.body.URL !== request.url
+    site = differs ? `url ≠ body.URL · url = ${request.url}` : request.url
+  }
   return {
     title: method ? `${request.cmd} · ${method}` : `cmd ${request.cmd}`,
     detail: [time, transport, site].filter(Boolean).join(" · "),
@@ -128,37 +74,6 @@ function responseTitle(entry: Entry) {
   return title
 }
 
-// The helper never sees the debug transport name or wait settings.
-function displayRequest(request: Entry["request"]) {
-  if (!("cmd" in request)) return request
-  if (request.kind === "rawQuery") {
-    const { cmd, qid, url, body } = request
-    return { cmd, qid, url, body }
-  }
-  return { cmd: request.cmd, ...request.message }
-}
-
-function waitSettings(request: Entry["request"]) {
-  if (!("timeoutMs" in request)) return undefined
-  return {
-    timeoutMs: request.timeoutMs,
-    replyCmd: request.replyCmd ?? request.cmd,
-  }
-}
-
-function requestNote(request: Entry["request"]) {
-  const wait = waitSettings(request)
-  if (!wait) return
-  const text = labels()
-  return [
-    request.kind === "rawQuery" && text.beforeEncryption,
-    `${text.replyLabel} ${wait.replyCmd}`,
-    `${text.timeoutLabel} ${wait.timeoutMs} ms`,
-  ]
-    .filter(Boolean)
-    .join(" · ")
-}
-
 const LogEntry = memo(function LogEntryView({
   entry,
   latest,
@@ -170,7 +85,6 @@ const LogEntry = memo(function LogEntryView({
 }) {
   const text = labels()
   const { request, status, durationMs } = entry
-  const displayedRequest = displayRequest(request)
   const [expandedByUser, setExpanded] = useState<boolean>()
   const expanded = expandedByUser ?? latest
   const [copied, showCopied] = useTransientValue<true>(COPIED_FEEDBACK_MS)
@@ -178,7 +92,11 @@ const LogEntry = memo(function LogEntryView({
     try {
       await navigator.clipboard.writeText(
         JSON.stringify(
-          { ...entry, request: displayedRequest, wait: waitSettings(request) },
+          {
+            ...entry,
+            request: displayRequest(request),
+            wait: waitSettings(request),
+          },
           null,
           2,
         ),
@@ -249,12 +167,7 @@ const LogEntry = memo(function LogEntryView({
             <Compare key={previous.id} previous={previous} entry={entry} />
           )}
           {request.kind === "rawPost" && (
-            <Json
-              title={text.request}
-              value={displayedRequest}
-              note={requestNote(request)}
-              outbound
-            />
+            <RequestJson title={text.request} request={request} />
           )}
           {entry.status === "running" && (
             <p className="px-4 py-3 text-xs text-muted-foreground">
@@ -280,12 +193,7 @@ const LogEntry = memo(function LogEntryView({
             </p>
           )}
           {request.kind !== "rawPost" && (
-            <Json
-              title={text.request}
-              value={displayedRequest}
-              note={requestNote(request)}
-              outbound
-            />
+            <RequestJson title={text.request} request={request} />
           )}
         </div>
       </CollapsibleContent>
@@ -367,12 +275,7 @@ export function History({
           >
             {preview ? (
               <div className="rounded-lg border bg-canvas/60">
-                <Json
-                  title={text[preview.kind]}
-                  note={requestNote(preview)}
-                  value={displayRequest(preview)}
-                  outbound
-                />
+                <RequestJson title={text[preview.kind]} request={preview} />
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">
