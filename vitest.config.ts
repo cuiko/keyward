@@ -8,6 +8,5 @@ export default defineConfig({
   test: {
     exclude: ["node_modules/**", ".output/**", "e2e/**"],
     setupFiles: ["./vitest.setup.ts"],
-    passWithNoTests: true,
   },
 })

@@ -861,6 +861,20 @@ export class BitwardenProvider implements VaultProvider {
     )
   }
 
+  /** Applies a server operation that returns the changed cipher and keeps the local cache current. */
+  private async saveCipherOutcome(
+    vaultId: string,
+    itemId: string,
+    send: (
+      api: BitwardenApi,
+      accessToken: string,
+    ) => Promise<Record<string, unknown>>,
+  ): Promise<void> {
+    await this.write(vaultId, async ({ api, accessToken }) =>
+      savedItem(await send(api, accessToken), itemId),
+    )
+  }
+
   /** A trashed item Keyward may restore or delete. */
   private async trashedItem(
     vaultId: string,
@@ -875,8 +889,8 @@ export class BitwardenProvider implements VaultProvider {
 
   async restore(vaultId: string, itemId: string): Promise<void> {
     await this.trashedItem(vaultId, itemId)
-    await this.write(vaultId, async ({ api, accessToken }) =>
-      savedItem(await api.restoreCipher(accessToken, itemId), itemId),
+    await this.saveCipherOutcome(vaultId, itemId, (api, accessToken) =>
+      api.restoreCipher(accessToken, itemId),
     )
   }
 
@@ -1062,8 +1076,8 @@ export class BitwardenProvider implements VaultProvider {
   async archive(vaultId: string, itemId: string): Promise<void> {
     const { item, cipher } = await this.anyItem(vaultId, itemId)
     refuseEdit(item, cipher)
-    await this.write(vaultId, async ({ api, accessToken }) =>
-      savedItem(await api.archiveCipher(accessToken, itemId), itemId),
+    await this.saveCipherOutcome(vaultId, itemId, (api, accessToken) =>
+      api.archiveCipher(accessToken, itemId),
     )
   }
 
@@ -1072,8 +1086,8 @@ export class BitwardenProvider implements VaultProvider {
     const item = archived.find((candidate) => candidate.id === itemId)
     if (!item) throw new VaultError("Not in the archive", "notFound")
     if (!item.editable) throw new VaultError("Read-only item", "notEditable")
-    await this.write(vaultId, async ({ api, accessToken }) =>
-      savedItem(await api.unarchiveCipher(accessToken, itemId), itemId),
+    await this.saveCipherOutcome(vaultId, itemId, (api, accessToken) =>
+      api.unarchiveCipher(accessToken, itemId),
     )
   }
 

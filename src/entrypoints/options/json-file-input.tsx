@@ -1,4 +1,4 @@
-import type { Ref } from "react"
+import { type Ref, useRef } from "react"
 import { notify } from "@/components/keyward/notify"
 import { t } from "@/lib/i18n"
 
@@ -12,7 +12,10 @@ export function JsonFileInput<T>({
   parse: (data: unknown) => T | null
   onSelect: (fileName: string, data: T) => void
 }) {
+  const latestRead = useRef(0)
+
   async function choose(input: HTMLInputElement) {
+    const read = ++latestRead.current
     const file = input.files?.[0]
     input.value = ""
     if (!file) return
@@ -20,6 +23,7 @@ export function JsonFileInput<T>({
       .text()
       .then((text) => parse(JSON.parse(text)))
       .catch(() => null)
+    if (read !== latestRead.current) return
     if (!data) return notify(t("options.keys.import.failed"), "error")
     onSelect(file.name, data)
   }
