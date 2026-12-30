@@ -21,6 +21,7 @@ Fill
 • Fills verification codes, and creates or signs in with passkeys saved in Bitwarden or in macOS Passwords.
 • When a site, such as a router's admin page, asks for a login in the browser's own sign-in dialog, Keyward's popup lists the site's logins first.
 • A keyboard shortcut fills a login for the current site; press it again for the next one.
+• Choose the popup or keep your vault open in Chrome's side panel. As you switch tabs, Keyward shows logins for the current site.
 
 Save
 • Offers to save a new login, or to update a changed password, after you submit a form.
@@ -35,6 +36,8 @@ Your vaults
 • Bitwarden: sign in to bitwarden.com, bitwarden.eu or a self-hosted server. Several accounts can be unlocked at once, with encrypted offline vault support, nested folders and device-side decryption.
 
 Privacy
+Optional diagnostic logs help troubleshoot sign-in and filling problems. Logging is off by default. When enabled, it can record site addresses, usernames, vault searches, actions in Keyward and request times and results on your device. Keyward never uploads these logs. You can clear them or download a redacted report.
+
 Keyward has no server of its own, no analytics and no ads. It fills a login only after you choose it, and only on the site the login belongs to. The source code is public at https://github.com/vika2603/keyward.
 
 Keyward is an independent project, not affiliated with Apple or Bitwarden.
@@ -50,6 +53,7 @@ Keyward 用你已经在用的密码库填充、生成和保存密码：Mac 上�
 • 填充验证码，并支持在 Bitwarden 或 macOS Passwords 中创建与使用通行密钥登录。
 • 网站（如路由器管理页）用浏览器自带的登录对话框要求登录时，Keyward 弹窗会先列出这个网站的登录。
 • 用快捷键填充当前网站的登录，再按一次换下一个。
+• 可以使用弹窗，也可以让密码库常驻 Chrome 侧边栏。切换标签页时，Keyward 会显示当前网站的登录。
 
 保存
 • 提交表单后，提示保存新的登录，或更新改过的密码。
@@ -64,6 +68,8 @@ Keyward 用你已经在用的密码库填充、生成和保存密码：Mac 上�
 • Bitwarden：登录 bitwarden.com、bitwarden.eu 或自建服务器。支持多账号同时解锁、加密离线缓存、嵌套文件夹与本地解密。
 
 隐私
+诊断日志可帮助排查登录和填充问题，默认关闭。开启后，日志可能在本机记录网站地址、用户名、密码库搜索词、在 Keyward 中的操作，以及请求时间和结果。Keyward 不会上传日志。你可以清空日志或下载脱敏报告。
+
 Keyward 没有自己的服务器，不做统计，没有广告。只有你选中一个登录后才会填充，而且只填到它所属的网站。源码公开在 https://github.com/vika2603/keyward。
 
 Keyward 是独立项目，与 Apple 和 Bitwarden 没有关联。
@@ -96,6 +102,7 @@ Keyward fills, generates and saves passwords on web pages, using the password va
 | `favicon` | Shows site icons from the browser's own icon cache, without requesting another server. |
 | `webRequest` | Notices when a site the user opens asks for a login through the browser's own sign-in dialog, as router and other admin pages do, so that Keyward can list the site's logins first. Keyward reads no other request. |
 | `webRequestAuthProvider` | Answers that sign-in request with the login the user chooses in Keyward's popup, or leaves it to the browser's dialog. |
+| `sidePanel` | Keyward uses the sidePanel API to show the user's vault beside the active tab. When the user selects side panel mode, the toolbar icon opens the panel and an optional button at the edge of the page opens or closes it. The panel shows matching logins as the user switches tabs and lets them choose a login to fill. The toolbar popup remains the default. |
 
 ### Remote code
 
@@ -108,6 +115,8 @@ Check these types of data:
 - Personally identifiable information: Bitwarden account email addresses and identity fields stored in the user's vault.
 - Financial and payment information: cards the user saves in Bitwarden.
 - Authentication information: saved logins, SSH keys and sign-in credentials submitted by the user.
+- Web history: site addresses and timestamps can appear in optional local diagnostics.
+- User activity: optional local diagnostics can record actions in Keyward, such as opening the sign-in menu, and request timing and outcomes.
 - Website content: the form fields of a page, and a QR code the user chooses.
 
 Check all three certifications. Keyward uses this data to manage vault items and fill, generate and save credentials. Bitwarden items are encrypted on the device before syncing to the chosen server.
