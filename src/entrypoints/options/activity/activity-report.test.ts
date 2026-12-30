@@ -149,6 +149,19 @@ it.each([
   )
 })
 
+it("preserves toolbar and side panel operations in a shared report", () => {
+  const operations = [
+    "options.toolbarMode",
+    "content.setSidePanel",
+    "panel.changed",
+    "content.movePanelButton",
+  ]
+  const entries = operations.map((operation, id) => ({ ...row, operation, id }))
+  expect(JSON.parse(activityReport(entries, "1.2.3")).entries).toMatchObject(
+    operations.map((operation) => ({ operation })),
+  )
+})
+
 it("does not accept free-form text as the manifest version", () => {
   expect(JSON.parse(activityReport([], "https://private.test"))).toEqual({
     version: "unknown",

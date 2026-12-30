@@ -80,7 +80,6 @@ const en = {
   unavailable: "Helper unavailable",
   notReady: "Check the connection above before sending.",
   connecting: "Connecting…",
-  unpaired: "Not paired · plain requests available",
   awaitingCode: "Waiting for pairing code",
   paired: "Paired · ready",
   state: "Session state",
@@ -112,7 +111,6 @@ const en = {
   sent: "Sent",
   error: "Failed",
   cancelled: "Cancelled",
-  help: "Help",
   commandHelp:
     "The numeric command sent to the helper. Selecting a method fills in its defaults.",
   qidHelp:
@@ -212,7 +210,6 @@ const zhCN: Record<keyof typeof en, string> = {
   unavailable: "无法连接到 Helper",
   notReady: "请先检查上方的连接状态。",
   connecting: "正在连接…",
-  unpaired: "未配对 · 可发送明文请求",
   awaitingCode: "等待配对码",
   paired: "已配对 · 可用",
   state: "会话状态",
@@ -243,7 +240,6 @@ const zhCN: Record<keyof typeof en, string> = {
   sent: "已发送",
   error: "失败",
   cancelled: "已取消",
-  help: "说明",
   commandHelp: "发送给助手的数字命令号。选择方法会填入该方法的默认参数。",
   qidHelp: "与加密请求体一起发送的查询标识。模板默认填入所选方法的名称。",
   urlHelp:

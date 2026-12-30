@@ -42,7 +42,7 @@ async function siteVaults(
 ): Promise<VaultInfo[]> {
   const settings = siteSettingsFor(await getSettings(), page.hostname)
   const selected = vaultsAllowed(vaults, settings.vaults)
-  if (__KEYWARD_DEBUG__) trace?.selection(settings, vaults.length, selected)
+  trace?.selection(settings, vaults.length, selected)
   return selected
 }
 
@@ -100,14 +100,14 @@ export class Providers {
     parentId?: number,
   ): Promise<VaultView[]> {
     const trace =
-      __KEYWARD_DEBUG__ && page && diagnostics?.enabled
+      page && diagnostics.enabled
         ? new MatchTrace(diagnostics, page, options, parentId)
         : undefined
     try {
       const views = await this.listForPage(
         page,
         (provider, vaultId, url) =>
-          __KEYWARD_DEBUG__ && trace
+          trace
             ? trace.lookup(provider, vaultId, url, options)
             : provider.logins(vaultId, url, options),
         trace,
@@ -119,10 +119,10 @@ export class Providers {
         ),
         page.hostname,
       )
-      if (__KEYWARD_DEBUG__) trace?.finish(matched)
+      trace?.finish(matched)
       return matched
     } catch (error) {
-      if (__KEYWARD_DEBUG__) trace?.fail(error)
+      trace?.fail(error)
       throw error
     }
   }
@@ -157,13 +157,13 @@ export class Providers {
     parentId?: number,
   ): Promise<VaultView[]> {
     const trace =
-      __KEYWARD_DEBUG__ && diagnostics?.enabled && parentId !== undefined
+      diagnostics.enabled && parentId !== undefined
         ? new SearchTrace(diagnostics, parentId)
         : undefined
     return this.listEach(
       vaultsAllowed(await this.vaults(), scope === null ? null : [scope]),
       (provider, vaultId) =>
-        __KEYWARD_DEBUG__ && trace
+        trace
           ? trace.search(provider, vaultId, query)
           : provider.search(vaultId, query),
     )

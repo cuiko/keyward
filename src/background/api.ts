@@ -1,3 +1,4 @@
+import type { LogSettingsApi } from "@/lib/log-settings"
 import { createRequestClient } from "@/lib/messaging"
 import { panelWindowId } from "@/lib/side-panel"
 import type { AccountApi } from "./api/accounts"
@@ -55,7 +56,9 @@ export type BackgroundApi = AccountApi &
  * `unsupported`, or `noResponse` if older still; `isUnsupportedRequest` tells both apart from a
  * failure, so a view can leave the feature out.
  */
-export const callBackground = createRequestClient<BackgroundApi>(panelWindowId)
+export const callBackground = createRequestClient<
+  BackgroundApi & LogSettingsApi
+>(panelWindowId)
 
 /**
  * A storage.local key whose value changes when vaults become ready or locked or their items

@@ -6,7 +6,7 @@ import { t } from "@/lib/i18n"
 import { uriMatches } from "@/lib/matching"
 import { MatchType, type Settings, siteSettingsFor } from "@/lib/settings"
 import { isValidRegex, normalizeSiteInput } from "@/lib/site"
-import { nameOf, Section } from "./parts"
+import { nameOf, OptionGroup } from "./parts"
 
 function checkMatch(settings: Settings, saved: string, address: string) {
   const page = normalizeSiteInput(address)
@@ -30,9 +30,9 @@ export function MatchTest({ settings }: { settings: Settings }) {
     message: string
   } | null>(null)
   return (
-    <Section title={t("options.sites.testTitle")}>
+    <OptionGroup title={t("options.sites.testTitle")}>
       <form
-        className="flex flex-wrap items-end gap-3"
+        className="grid items-end gap-3 py-3 text-sm @min-[450px]/settings:grid-cols-[1fr_1fr_auto] [&>button]:justify-self-end"
         onChange={() => setResult(null)}
         onSubmit={(event) => {
           event.preventDefault()
@@ -47,7 +47,7 @@ export function MatchTest({ settings }: { settings: Settings }) {
           })
         }}
       >
-        <label className="flex min-w-0 flex-1 basis-44 flex-col gap-2">
+        <label className="flex min-w-0 flex-col gap-2 font-medium">
           {t("options.sites.savedAddress")}
           <Input
             required
@@ -57,7 +57,7 @@ export function MatchTest({ settings }: { settings: Settings }) {
             placeholder="https://example.com"
           />
         </label>
-        <label className="flex min-w-0 flex-1 basis-44 flex-col gap-2">
+        <label className="flex min-w-0 flex-col gap-2 font-medium">
           {t("options.sites.pageAddress")}
           <Input
             required
@@ -72,6 +72,6 @@ export function MatchTest({ settings }: { settings: Settings }) {
       <output className="text-sm empty:hidden">
         {result?.settings === settings ? result.message : null}
       </output>
-    </Section>
+    </OptionGroup>
   )
 }

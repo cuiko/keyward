@@ -2,23 +2,25 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { t } from "@/lib/i18n"
-import { EquivalentDomainsCard } from "./equivalent-domains-card"
+import { EquivalentDomains } from "./equivalent-domains"
 
 vi.mock("@/components/keyward/site-icon", () => ({ SiteIcon: () => null }))
 
 afterEach(cleanup)
 
-function renderNewGroup(): void {
+function renderNewGroup() {
+  const onChange = vi.fn()
   render(
-    <EquivalentDomainsCard
+    <EquivalentDomains
       groups={[]}
       editing={{ target: "new", chipIndex: null }}
       onStartEdit={() => {}}
       onCloseEdit={() => {}}
-      onChange={() => {}}
+      onChange={onChange}
       onDelete={() => {}}
     />,
   )
+  return onChange
 }
 
 function addTo(field: HTMLInputElement, text: string): void {
@@ -47,7 +49,7 @@ describe("a new equivalent-domain group", () => {
     addTo(field, "www.example.com example.net nope!")
     expect(chipEntries()).toEqual(["example.com", "example.net"])
     expect(shown(t("options.sites.domainDialog.invalid"))).toBe(true)
-    expect(field.value).toBe("")
+    expect(field.value).toBe("nope!")
 
     addTo(field, "login.example.com")
     expect(
@@ -61,6 +63,30 @@ describe("a new equivalent-domain group", () => {
     addTo(field, "nope!")
     expect(shown(t("options.sites.domainDialog.invalid"))).toBe(true)
     expect(field.value).toBe("nope!")
+  })
+
+  it("adds to the draft only and refuses to save while a domain needs correction", () => {
+    const save = renderNewGroup()
+    const field = screen.getByPlaceholderText(
+      t("options.sites.domainDialog.placeholder"),
+    ) as HTMLInputElement
+    const submit = screen.getByRole("button", { name: "Save group" })
+    fireEvent.change(field, { target: { value: "alpha.example" } })
+    fireEvent.click(screen.getByRole("button", { name: "Add to list" }))
+    expect(save).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(field)
+    expect(submit.hasAttribute("disabled")).toBe(true)
+    fireEvent.change(field, { target: { value: "beta.example nope!" } })
+    fireEvent.click(submit)
+    expect(save).not.toHaveBeenCalled()
+    expect(field.value).toBe("nope!")
+    expect(screen.getByRole("alert")).toBeTruthy()
+    fireEvent.change(field, { target: { value: "gamma.example" } })
+    fireEvent.click(submit)
+    expect(save).toHaveBeenCalledOnce()
+    expect(save.mock.calls[0]?.[0]([])).toEqual([
+      ["alpha.example", "beta.example", "gamma.example"],
+    ])
   })
 
   it("adds a regular expression whole, and keeps one that does not compile", () => {

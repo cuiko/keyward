@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover"
 import { InfoIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { labels } from "./messages"
+import { currentLanguage } from "@/lib/i18n"
 
 export function FieldHelp({ name, hint }: { name: string; hint: string }) {
   return (
@@ -10,7 +10,7 @@ export function FieldHelp({ name, hint }: { name: string; hint: string }) {
         openOnHover
         delay={180}
         closeDelay={100}
-        aria-label={`${name} · ${labels().help}`}
+        aria-label={`${name} · ${currentLanguage() === "zh-CN" ? "说明" : "Help"}`}
         render={
           <Button
             type="button"

@@ -29,16 +29,31 @@ Open `chrome://extensions`, enable Developer mode, and load `.output/chrome-mv3`
 
 `pnpm zip` packages the extension for the Chrome Web Store as `.output/keyward-<version>-chrome.zip`. The package carries no manifest key, since the store assigns the extension ID.
 
-### Debug builds
+### Settings
 
-Run `pnpm build:debug` and load `.output/chrome-mv3-debug` to use the two extra settings pages. Run `pnpm test:debug` for unit tests and `pnpm test:e2e:debug` to build and test the extension with isolated browser profiles.
+The toolbar popup opens Settings in a browser tab. The side panel shows Settings in place. Choose **Open in a new tab** to open the current section and close the side panel on supported browsers. Unsaved edits and protocol exchanges stay in the original view and are lost when it closes.
 
-- **Extension debug** records requests by default, even before you open the page. **Stop recording** disables collection and keeps existing entries. The extension remembers this choice on this device. Reproduce the problem in another tab, stop recording, and use **Related requests** to see how an operation reached the vault or helper. **Clear log** removes the entries.
+In side panel mode, click the arrow at the edge of the page to open or close Keyward. It follows the browser’s side panel position. Drag it up or down to move it. On supported browsers, **General → Appearance → Show side panel button at page edge** turns it on or off across all enabled sites.
+
+Drag the navigation divider to resize the sidebar. Double-click it to reset the width, or use the arrow keys and Enter. The bottom button switches between icons and labels. The full tab and side panel remember their own widths and display preferences. Narrow views show one row of icons at the top. Hover over an icon or focus it with the keyboard to see its name.
+
+### Diagnostic logging
+
+Choose **General → Enable logging**. Logging starts off in all builds. Turning it on starts recording, reveals the log settings and adds **Logs** to the navigation.
+
+- The default level is **INFO**. Choose **DEBUG** to include pending requests and background checks, **WARN** for warnings and errors, or **ERROR** for errors alone.
+- **Auto-stop** defaults to browser exit. You can set it to 15 minutes or one hour, or choose **Manually** to keep recording across browser sessions. Timed recordings stop at the deadline and leave the log available for review.
+- Reproduce the issue, then choose **Stop recording** in **Logs** to inspect the results. **Clear log** removes the entries. Turning off **Enable logging** stops recording and hides the log while retaining your preferences.
 - Open **Log settings** next to the size indicator to change the session limit (1, 2, 5, 10 or 20 MiB). The default is 5 MiB of uncompressed UTF-8 JSON, measured per entry. The log drops the oldest entries at the size limit or 20,000 entries, whichever comes first. Entries expire with the browser session. If compressed session storage fills up, a warning indicates that the log is only in worker memory.
 - Scroll away from the newest entries to read older requests. Return to the newest edge to follow automatically. **Pause scrolling** holds the current view until you click **Resume following**. Recording continues in both cases.
 - A reference such as `↳ #42` identifies a related failure, warning or filtering decision. Open **Related requests** to inspect that step. For example, a site lookup shows how many entries the helper returned, how many were filtered or merged and how many matched. Use **Fields**, **JSON** or **Compare with** to examine a request. Use the up/down arrows to move between focused rows and Esc to close details.
 - Local details can include web addresses (site, port and path), search terms, and usernames. Use **Download log** for a plain-text file or **Preview report** → **Download JSON** for a structured report. Copies and downloads remove local identifiers and include all matching pages. Screenshots of the local log can expose more information than a report. Keyward never uploads reports.
-- **Protocol debug** sends individual requests to the Apple Passwords helper. Open **Advanced** below the method to override the command, query ID, plaintext top-level url or reply settings. Commands 4 and 5 follow `body.URL` by default. Other templates omit the top-level url. Selecting a custom command opens these settings automatically. Its response view may show sensitive values. Keep it private.
+
+### Debug builds
+
+Run `pnpm build:debug` and load `.output/chrome-mv3-debug` to use **Protocol debug**. Run `pnpm test:debug` for unit tests and `pnpm test:e2e:debug` to build and test the extension with isolated browser profiles.
+
+**Protocol debug** sends individual requests to the Apple Passwords helper. Open **Advanced** below the method to override the command, query ID, plaintext top-level url or reply settings. Commands 4 and 5 follow `body.URL` by default. Other templates omit the top-level url. Selecting a custom command opens these settings automatically. Its response view may show sensitive values. Keep it private.
 
 ## Suggestions and registration
 

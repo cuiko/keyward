@@ -22,14 +22,18 @@ import {
   rememberLoginMethods,
   rememberRecentFills,
 } from "@/lib/settings"
-import { supportsSidePanel, type ToolbarMode } from "@/lib/side-panel"
+import {
+  supportsPanelButton,
+  supportsSidePanel,
+  type ToolbarMode,
+} from "@/lib/side-panel"
 import { cn } from "@/lib/utils"
 import { DefaultPassword } from "./default-password"
+import { LogOptions } from "./log-options"
 import {
-  Card,
   Option,
+  OptionGroup,
   PageHeader,
-  Section,
   Segmented,
   SwitchOption,
 } from "./parts"
@@ -267,203 +271,203 @@ export function GeneralPage() {
   return (
     <>
       <PageHeader title={t("options.general.title")} />
-      <Section title={t("options.keys.appearance.title")}>
-        <Card className="[&>div]:py-3">
-          <Option name={t("options.keys.theme.name")}>
+      <OptionGroup title={t("options.keys.appearance.title")}>
+        <Option name={t("options.keys.theme.name")}>
+          <Segmented
+            label={t("options.keys.theme.name")}
+            value={settings.theme}
+            options={[
+              ["system", t("options.keys.theme.system")],
+              ["light", t("options.keys.theme.light")],
+              ["dark", t("options.keys.theme.dark")],
+            ]}
+            onChange={(theme) => update({ theme })}
+          />
+        </Option>
+        <Option name={t("options.keys.density.name")}>
+          <Segmented
+            label={t("options.keys.density.name")}
+            value={settings.density}
+            options={[
+              ["standard", t("options.keys.density.standard")],
+              ["compact", t("options.keys.density.compact")],
+            ]}
+            onChange={(density) => update({ density })}
+          />
+        </Option>
+        <Option name={t("options.keys.language.name")}>
+          <Segmented
+            label={t("options.keys.language.name")}
+            value={settings.language}
+            options={[
+              ["system", t("options.keys.language.system")],
+              ["zh-CN", t("options.keys.language.zhCN")],
+              ["en", t("options.keys.language.en")],
+            ]}
+            onChange={(language) => update({ language })}
+          />
+        </Option>
+        {toolbar.action && (
+          <Option name={t("options.keys.toolbar.name")}>
             <Segmented
-              label={t("options.keys.theme.name")}
-              value={settings.theme}
+              label={t("options.keys.toolbar.name")}
+              value={toolbar.action}
               options={[
-                ["system", t("options.keys.theme.system")],
-                ["light", t("options.keys.theme.light")],
-                ["dark", t("options.keys.theme.dark")],
+                ["popup", t("options.keys.toolbar.popup")],
+                ["sidePanel", t("options.keys.toolbar.sidePanel")],
               ]}
-              onChange={(theme) => update({ theme })}
+              onChange={toolbar.change}
             />
           </Option>
-          <Option name={t("options.keys.density.name")}>
-            <Segmented
-              label={t("options.keys.density.name")}
-              value={settings.density}
-              options={[
-                ["standard", t("options.keys.density.standard")],
-                ["compact", t("options.keys.density.compact")],
-              ]}
-              onChange={(density) => update({ density })}
-            />
-          </Option>
-          <Option name={t("options.keys.language.name")}>
-            <Segmented
-              label={t("options.keys.language.name")}
-              value={settings.language}
-              options={[
-                ["system", t("options.keys.language.system")],
-                ["zh-CN", t("options.keys.language.zhCN")],
-                ["en", t("options.keys.language.en")],
-              ]}
-              onChange={(language) => update({ language })}
-            />
-          </Option>
-          {toolbar.action && (
-            <Option name={t("options.keys.toolbar.name")}>
-              <Segmented
-                label={t("options.keys.toolbar.name")}
-                value={toolbar.action}
-                options={[
-                  ["popup", t("options.keys.toolbar.popup")],
-                  ["sidePanel", t("options.keys.toolbar.sidePanel")],
-                ]}
-                onChange={toolbar.change}
-              />
-            </Option>
-          )}
+        )}
+        {toolbar.action === "sidePanel" && supportsPanelButton() && (
           <SwitchOption
-            name={t("options.keys.loginCountBadge.name")}
-            checked={settings.loginCountBadge}
-            onCheckedChange={(checked) => update({ loginCountBadge: checked })}
-          />
-        </Card>
-      </Section>
-      <Section title={t("options.general.websites")}>
-        <Card className="[&>div]:py-3">
-          <SwitchOption
-            name={t("options.fill.enabled")}
-            checked={settings.defaultEnabled}
-            onCheckedChange={(defaultEnabled) => update({ defaultEnabled })}
-          />
-          <DefaultPassword saved={password} />
-          {(vaults.length > 0 || sources) && (
-            <DefaultVaultSources
-              vaults={vaults}
-              vaultNames={vaultNames}
-              sources={sources}
-              update={update}
-            />
-          )}
-          <Option
-            name={t("options.sites.defaultMatch.name")}
-            description={t("options.sites.defaultMatch.description")}
-          >
-            <ChoiceSelect
-              names={matchNames()}
-              value={settings.defaultMatch}
-              onChange={(defaultMatch) => update({ defaultMatch })}
-              label={t("options.sites.defaultMatch.name")}
-            />
-          </Option>
-        </Card>
-      </Section>
-      <Section title={t("options.fill.autofill.title")}>
-        <Card className="[&>div]:py-3">
-          <Option name={t("options.fill.menuTrigger.name")}>
-            <Segmented
-              label={t("options.fill.menuTrigger.name")}
-              value={settings.menuTrigger}
-              options={[
-                ["click", t("options.fill.menuTrigger.click")],
-                ["focus", t("options.fill.menuTrigger.focus")],
-                ["off", t("options.fill.menuTrigger.off")],
-              ]}
-              onChange={(menuTrigger) => update({ menuTrigger })}
-            />
-          </Option>
-          <SwitchOption
-            name={t("options.fill.crossSiteFrames.name")}
-            description={t("options.fill.crossSiteFrames.description")}
-            checked={settings.crossSiteFrames}
-            onCheckedChange={(checked) => update({ crossSiteFrames: checked })}
-          />
-          <SwitchOption
-            name={t("options.fill.takeOverPasskeys.name")}
-            checked={settings.takeOverPasskeys}
-            onCheckedChange={(checked) => update({ takeOverPasskeys: checked })}
-          />
-          <SwitchOption
-            name={t("options.fill.httpAuth.name")}
-            checked={settings.httpAuth}
-            onCheckedChange={(checked) => update({ httpAuth: checked })}
-          />
-          <SwitchOption
-            name={t("options.fill.autoSubmit.name")}
-            description={t("options.fill.autoSubmit.description")}
-            checked={settings.autoSubmit}
-            onCheckedChange={(checked) => update({ autoSubmit: checked })}
-          />
-        </Card>
-      </Section>
-      <Section title={t("options.fill.save.title")}>
-        <Card className="[&>div]:py-3">
-          <SwitchOption
-            name={t("options.fill.askSave.name")}
-            checked={settings.askSave}
-            onCheckedChange={(checked) => update({ askSave: checked })}
-          />
-          <SwitchOption
-            name={t("options.fill.askUpdate.name")}
-            checked={settings.askUpdate}
-            onCheckedChange={(checked) => update({ askUpdate: checked })}
-          />
-          {vaults.length > 0 && (
-            <Option name={t("options.vaults.saveTarget.name")}>
-              <div
-                ref={focusLegacySaveLocation}
-                className="min-w-0 max-w-full sm:max-w-72"
-              >
-                <VaultSelect
-                  vaults={vaults}
-                  value={target && vaultNames.has(target) ? target : ""}
-                  automaticLabel={t("options.sites.value.generalDefault")}
-                  onChange={(id) => update({ defaultSaveTarget: id || null })}
-                  label={t("options.vaults.saveTarget.name")}
-                  alignItemWithTrigger={false}
-                  wrapLabels
-                />
-              </div>
-            </Option>
-          )}
-          <SwitchOption
-            name={t("options.fill.takeOverSaving.name")}
-            description={
-              settings.takeOverSaving &&
-              (control === "otherExtension" || control === "policy") && (
-                <span className="block text-destructive">
-                  {control === "otherExtension"
-                    ? t("options.fill.takeOverSaving.otherExtension")
-                    : t("options.fill.takeOverSaving.policy")}
-                </span>
-              )
+            name={t("options.keys.toolbar.panelButton")}
+            checked={settings.panelButtonEnabled}
+            onCheckedChange={(panelButtonEnabled) =>
+              update({ panelButtonEnabled })
             }
-            checked={settings.takeOverSaving}
-            onCheckedChange={(checked) => update({ takeOverSaving: checked })}
           />
-        </Card>
-      </Section>
-      <Section title={t("options.fill.browser")}>
-        <Card className="[&>div]:py-3">
-          <LoginPreferences ranked={ranked} remembered={remembered} />
-          <LoginMethodPreferences enabled={methods} position={position} />
-          <SwitchOption
-            name={t("options.fill.contextMenu.name")}
-            checked={settings.contextMenu}
-            onCheckedChange={(checked) => update({ contextMenu: checked })}
+        )}
+        <SwitchOption
+          name={t("options.keys.loginCountBadge.name")}
+          checked={settings.loginCountBadge}
+          onCheckedChange={(checked) => update({ loginCountBadge: checked })}
+        />
+      </OptionGroup>
+      <LogOptions />
+      <OptionGroup title={t("options.general.websites")}>
+        <SwitchOption
+          name={t("options.fill.enabled")}
+          checked={settings.defaultEnabled}
+          onCheckedChange={(defaultEnabled) => update({ defaultEnabled })}
+        />
+        <DefaultPassword saved={password} />
+        {(vaults.length > 0 || sources) && (
+          <DefaultVaultSources
+            vaults={vaults}
+            vaultNames={vaultNames}
+            sources={sources}
+            update={update}
           />
-          <Option
-            name={t("options.fill.clipboardClear.name")}
-            description={t("options.fill.clipboardClear.description")}
-          >
-            <ChoiceSelect
-              names={clearTimes()}
-              value={settings.clipboardClearSeconds ?? "never"}
-              onChange={(seconds) =>
-                update({
-                  clipboardClearSeconds: seconds === "never" ? null : seconds,
-                })
-              }
-              label={t("options.fill.clipboardClear.label")}
-            />
+        )}
+        <Option
+          name={t("options.sites.defaultMatch.name")}
+          description={t("options.sites.defaultMatch.description")}
+        >
+          <ChoiceSelect
+            names={matchNames()}
+            value={settings.defaultMatch}
+            onChange={(defaultMatch) => update({ defaultMatch })}
+            label={t("options.sites.defaultMatch.name")}
+          />
+        </Option>
+      </OptionGroup>
+      <OptionGroup title={t("options.fill.autofill.title")}>
+        <Option name={t("options.fill.menuTrigger.name")}>
+          <Segmented
+            label={t("options.fill.menuTrigger.name")}
+            value={settings.menuTrigger}
+            options={[
+              ["click", t("options.fill.menuTrigger.click")],
+              ["focus", t("options.fill.menuTrigger.focus")],
+              ["off", t("options.fill.menuTrigger.off")],
+            ]}
+            onChange={(menuTrigger) => update({ menuTrigger })}
+          />
+        </Option>
+        <SwitchOption
+          name={t("options.fill.crossSiteFrames.name")}
+          description={t("options.fill.crossSiteFrames.description")}
+          checked={settings.crossSiteFrames}
+          onCheckedChange={(checked) => update({ crossSiteFrames: checked })}
+        />
+        <SwitchOption
+          name={t("options.fill.takeOverPasskeys.name")}
+          checked={settings.takeOverPasskeys}
+          onCheckedChange={(checked) => update({ takeOverPasskeys: checked })}
+        />
+        <SwitchOption
+          name={t("options.fill.httpAuth.name")}
+          checked={settings.httpAuth}
+          onCheckedChange={(checked) => update({ httpAuth: checked })}
+        />
+        <SwitchOption
+          name={t("options.fill.autoSubmit.name")}
+          description={t("options.fill.autoSubmit.description")}
+          checked={settings.autoSubmit}
+          onCheckedChange={(checked) => update({ autoSubmit: checked })}
+        />
+      </OptionGroup>
+      <OptionGroup title={t("options.fill.save.title")}>
+        <SwitchOption
+          name={t("options.fill.askSave.name")}
+          checked={settings.askSave}
+          onCheckedChange={(checked) => update({ askSave: checked })}
+        />
+        <SwitchOption
+          name={t("options.fill.askUpdate.name")}
+          checked={settings.askUpdate}
+          onCheckedChange={(checked) => update({ askUpdate: checked })}
+        />
+        {vaults.length > 0 && (
+          <Option name={t("options.vaults.saveTarget.name")}>
+            <div
+              ref={focusLegacySaveLocation}
+              className="min-w-0 max-w-full sm:max-w-72"
+            >
+              <VaultSelect
+                vaults={vaults}
+                value={target && vaultNames.has(target) ? target : ""}
+                automaticLabel={t("options.sites.value.generalDefault")}
+                onChange={(id) => update({ defaultSaveTarget: id || null })}
+                label={t("options.vaults.saveTarget.name")}
+                alignItemWithTrigger={false}
+                wrapLabels
+              />
+            </div>
           </Option>
-        </Card>
-      </Section>
+        )}
+        <SwitchOption
+          name={t("options.fill.takeOverSaving.name")}
+          description={
+            settings.takeOverSaving &&
+            (control === "otherExtension" || control === "policy") && (
+              <span className="block text-destructive">
+                {control === "otherExtension"
+                  ? t("options.fill.takeOverSaving.otherExtension")
+                  : t("options.fill.takeOverSaving.policy")}
+              </span>
+            )
+          }
+          checked={settings.takeOverSaving}
+          onCheckedChange={(checked) => update({ takeOverSaving: checked })}
+        />
+      </OptionGroup>
+      <OptionGroup title={t("options.fill.browser")}>
+        <LoginPreferences ranked={ranked} remembered={remembered} />
+        <LoginMethodPreferences enabled={methods} position={position} />
+        <SwitchOption
+          name={t("options.fill.contextMenu.name")}
+          checked={settings.contextMenu}
+          onCheckedChange={(checked) => update({ contextMenu: checked })}
+        />
+        <Option
+          name={t("options.fill.clipboardClear.name")}
+          description={t("options.fill.clipboardClear.description")}
+        >
+          <ChoiceSelect
+            names={clearTimes()}
+            value={settings.clipboardClearSeconds ?? "never"}
+            onChange={(seconds) =>
+              update({
+                clipboardClearSeconds: seconds === "never" ? null : seconds,
+              })
+            }
+            label={t("options.fill.clipboardClear.label")}
+          />
+        </Option>
+      </OptionGroup>
       <SettingsTools />
     </>
   )

@@ -1,5 +1,25 @@
 export type ToolbarMode = "popup" | "sidePanel"
 
+export interface PanelState {
+  side: "left" | "right"
+  expanded: boolean
+}
+
+export function isPanelOffset(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= 1
+}
+
+export function supportsPanelButton() {
+  const panel = browser.sidePanel
+  return (
+    typeof panel?.open === "function" &&
+    typeof panel.close === "function" &&
+    typeof panel.getLayout === "function" &&
+    typeof panel.onOpened?.addListener === "function" &&
+    typeof panel.onClosed?.addListener === "function"
+  )
+}
+
 /** Chromium derivatives can expose a partial sidePanel API. */
 export function supportsSidePanel() {
   const panel = browser.sidePanel

@@ -1,37 +1,10 @@
-import hljs from "highlight.js/lib/core"
-import jsonLanguage from "highlight.js/lib/languages/json"
 import { ArrowDownLeftIcon, ArrowUpRightIcon } from "lucide-react"
 import { useMemo } from "react"
 import { cn } from "@/lib/utils"
-import { FieldHelp } from "./field-help"
+import { FieldHelp } from "../field-help"
+import { JsonCode } from "../json-code"
 import { labels } from "./messages"
 import type { Entry } from "./use-protocol"
-import "./json.css"
-
-hljs.registerLanguage("json", jsonLanguage)
-
-export function JsonCode({
-  value,
-  direction,
-}: {
-  value: unknown
-  direction?: "request" | "response"
-}) {
-  const markup = useMemo(
-    () =>
-      hljs.highlight(JSON.stringify(value, null, 2), { language: "json" })
-        .value,
-    [value],
-  )
-  return (
-    <code
-      data-direction={direction}
-      className="debug-json"
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: highlight.js escapes the serialized JSON.
-      dangerouslySetInnerHTML={{ __html: markup }}
-    />
-  )
-}
 
 export function Json({
   title,
@@ -48,7 +21,7 @@ export function Json({
 }) {
   const Direction = outbound ? ArrowUpRightIcon : ArrowDownLeftIcon
   return (
-    <div className={cn("min-w-0 px-4 py-3", !outbound && "bg-card")}>
+    <div className={cn("min-w-0 px-3 py-2.5", !outbound && "bg-card")}>
       <h3 className="mb-2 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
         <Direction
           className={cn(

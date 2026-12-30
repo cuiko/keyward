@@ -48,6 +48,7 @@ export function ActivityRow({
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key === "Escape" && expanded) {
+      event.preventDefault()
       toggle()
       return
     }

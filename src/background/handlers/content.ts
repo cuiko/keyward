@@ -1,7 +1,8 @@
 import { isLoginMethod } from "@/lib/login-method"
 import type { Handlers } from "@/lib/messaging"
 import { fieldRulesFrom } from "@/lib/password-rules"
-import { getSettings, siteSettingsFor } from "@/lib/settings"
+import { getSettings, siteSettingsFor, updateSettings } from "@/lib/settings"
+import { isPanelOffset } from "@/lib/side-panel"
 import type { BackgroundApi } from "../api"
 import { contentConfig, hasCodes } from "../autofill"
 import { forgetCandidate, offerCandidate } from "../code-setup"
@@ -51,7 +52,27 @@ export function contentHandlers(
       allow: ["contentScript"],
       handle: (_, sender) => {
         const { tabId, frameId } = tabFrame(sender)
-        return contentConfig(providers, tabId, frameId)
+        return contentConfig(providers, tabId, frameId, sender.tab?.windowId)
+      },
+    },
+    "content.setSidePanel": {
+      allow: ["contentScript"],
+      handle: async ({ expanded }, sender) => {
+        const { frameId } = tabFrame(sender)
+        const windowId = sender.tab?.windowId
+        if (frameId !== 0 || windowId === undefined) return null
+        // Chrome needs the click's user activation. Do not await a lookup before open.
+        if (expanded === true) await browser.sidePanel.open({ windowId })
+        else if (expanded === false) await browser.sidePanel.close({ windowId })
+        return null
+      },
+    },
+    "content.movePanelButton": {
+      allow: ["contentScript"],
+      handle: async ({ offset }, sender) => {
+        if (tabFrame(sender).frameId === 0 && isPanelOffset(offset))
+          await updateSettings({ panelButtonOffset: offset })
+        return null
       },
     },
     "content.openMenu": {
@@ -99,8 +120,7 @@ export function contentHandlers(
       handle: async ({ token }, sender) => {
         const { tabId, frameId } = tabFrame(sender)
         const dismissed = await menuSessions.dismiss(tabId, frameId, token)
-        if (__KEYWARD_DEBUG__ && sender.activityId !== undefined)
-          sender.menuDismissed = dismissed
+        if (sender.activityId !== undefined) sender.menuDismissed = dismissed
         return null
       },
     },

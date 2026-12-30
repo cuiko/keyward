@@ -29,7 +29,6 @@ import {
   type SiteEntry,
   type SiteRule,
 } from "@/lib/site-rules"
-import { Card } from "./parts"
 import { DomainChipContent } from "./pattern-input"
 import { SavedFields } from "./saved-fields"
 import { behaviorChips, type VaultNames } from "./site-rule-names"
@@ -78,23 +77,25 @@ function ListRow({
     queueMicrotask(() => target?.focus())
   }
   return (
-    <li ref={row} aria-label={name} className="border-t first:border-t-0">
-      <div className="flex items-center gap-2 pr-3.5 hover:bg-muted/50">
+    <li ref={row} aria-label={name}>
+      <div className="flex items-center gap-2">
         <button
           type="button"
           aria-label={editLabel}
           aria-description={[description, detail].join(" ")}
           onClick={onEdit}
-          className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3 pl-5 text-left text-sm [overflow-wrap:anywhere] focus-visible:-outline-offset-2"
+          className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3.5 text-left text-sm [overflow-wrap:anywhere] hover:text-brand-ink focus-visible:-outline-offset-2"
         >
           <span className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
-            <span className="flex min-w-0 items-center gap-2 font-medium">
+            <span className="flex min-w-0 items-center gap-2 font-semibold">
               {title}
             </span>
-            <span className="text-muted-foreground">{description}</span>
+            <span className="text-[13px] leading-5 text-foreground/80">
+              {description}
+            </span>
           </span>
           {detail && (
-            <span className="max-w-full text-muted-foreground max-sm:basis-full sm:max-w-[42%] sm:text-right">
+            <span className="max-w-full text-xs leading-4.5 text-muted-foreground @max-[600px]/settings:basis-full @min-[600px]/settings:max-w-[32%] @min-[600px]/settings:text-right">
               {detail}
             </span>
           )}
@@ -187,65 +188,59 @@ export function SiteRows({
       </p>
     )
   return (
-    <Card>
-      <ul>
-        {entries.map((entry) => {
-          const { behavior, sources } =
-            resolved.get(entry) ?? behaviorForEntry(entry, settings.rules)
-          const names = new Set(
-            Object.values(sources).map(
-              (source) =>
-                source.rule?.name ??
-                (source.site === entry
-                  ? t("options.sites.direct")
-                  : source.site.site),
-            ),
-          )
-          return (
-            <ListRow
-              key={entry.site}
-              name={entry.site}
-              fields={fields.get(entry.site)}
-              title={<DomainChipContent entry={entry.site} />}
-              description={
-                behaviorChips(behavior, vaultNames).join("\u00a0· ") ||
-                t("options.general.title")
-              }
-              detail={[...names].join(t("options.sites.value.separator"))}
-              editLabel={t("options.sites.sites.edit", { site: entry.site })}
-              deleteLabel={t("options.sites.sites.delete", {
-                site: entry.site,
-              })}
-              onEdit={() => onEdit(entry)}
-              onDelete={() => onDelete(entry)}
-            />
-          )
-        })}
-        {extra.map((host) => (
-          <li
-            key={host}
-            aria-label={host}
-            className="border-t first:border-t-0"
-          >
-            <div className="flex items-center justify-between gap-2 py-2 pr-3.5 pl-5 text-sm font-medium">
-              <span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
-                <DomainChipContent entry={host} />
-              </span>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("options.sites.lookup.addSite", { host })}
-                title={t("options.sites.sites.add")}
-                onClick={() => onAdd(host)}
-              >
-                <PlusIcon />
-              </Button>
-            </div>
-            <SavedFields fields={fields.get(host)} />
-          </li>
-        ))}
-      </ul>
-    </Card>
+    <ul className="divide-y">
+      {entries.map((entry) => {
+        const { behavior, sources } =
+          resolved.get(entry) ?? behaviorForEntry(entry, settings.rules)
+        const names = new Set(
+          Object.values(sources).map(
+            (source) =>
+              source.rule?.name ??
+              (source.site === entry
+                ? t("options.sites.direct")
+                : source.site.site),
+          ),
+        )
+        return (
+          <ListRow
+            key={entry.site}
+            name={entry.site}
+            fields={fields.get(entry.site)}
+            title={<DomainChipContent entry={entry.site} />}
+            description={
+              behaviorChips(behavior, vaultNames).join("\u00a0· ") ||
+              t("options.general.title")
+            }
+            detail={[...names].join(t("options.sites.value.separator"))}
+            editLabel={t("options.sites.sites.edit", { site: entry.site })}
+            deleteLabel={t("options.sites.sites.delete", {
+              site: entry.site,
+            })}
+            onEdit={() => onEdit(entry)}
+            onDelete={() => onDelete(entry)}
+          />
+        )
+      })}
+      {extra.map((host) => (
+        <li key={host} aria-label={host}>
+          <div className="flex items-center justify-between gap-2 py-3 text-sm font-medium">
+            <span className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
+              <DomainChipContent entry={host} />
+            </span>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("options.sites.lookup.addSite", { host })}
+              title={t("options.sites.sites.add")}
+              onClick={() => onAdd(host)}
+            >
+              <PlusIcon />
+            </Button>
+          </div>
+          <SavedFields fields={fields.get(host)} />
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -268,87 +263,85 @@ export function RuleRows({
       </p>
     )
   return (
-    <Card>
-      <ul>
-        {rules.map((rule, index) => {
-          const using = sites.filter((entry) => entry.rules.includes(rule.id))
-          const overridden = rule.paused
-            ? 0
-            : using.filter((entry) => {
-                const { sources } = behaviorForEntry(entry, rules)
-                return SITE_BEHAVIOR_KEYS.some(
-                  (key) =>
-                    rule.behavior[key] !== undefined &&
-                    sources[key]?.rule?.id !== rule.id,
-                )
-              }).length
-          let count = t("options.sites.siteCount", { count: using.length })
-          if (!using.length) count = t("options.sites.ruleDialog.unused")
-          if (using.length === 1 && using[0]) count = using[0].site
-          const detail = [
-            rule.paused ? t("options.sites.paused") : null,
-            count,
-            overridden
-              ? t("options.sites.overridden", { count: overridden })
-              : null,
-          ]
-            .filter(Boolean)
-            .join("\u00a0· ")
-          return (
-            <ListRow
-              key={rule.id}
-              name={rule.name}
-              title={
-                <>
-                  <LayersIcon className="size-4 shrink-0 text-muted-foreground" />
-                  {rule.name}
-                </>
-              }
-              description={
-                behaviorChips(rule.behavior, vaultNames).join("\u00a0· ") ||
-                t("options.sites.nothingSet")
-              }
-              detail={detail}
-              editLabel={t("options.sites.rules.edit", { rule: rule.name })}
-              deleteLabel={t("options.sites.rules.delete", { rule: rule.name })}
-              onEdit={() => onEdit(rule)}
-              onDelete={() => onDelete(rule)}
-              onCopy={() => onCopy(rule)}
-              actions={
-                <>
-                  <DropdownMenuItem onClick={() => onChange(rule.id, "toggle")}>
-                    {rule.paused ? <PlayIcon /> : <PauseIcon />}
-                    {t(
-                      rule.paused
-                        ? "options.sites.resume"
-                        : "options.sites.pause",
-                    )}
-                  </DropdownMenuItem>
-                  {rules.length > 1 && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        disabled={index === 0}
-                        onClick={() => onChange(rule.id, "up")}
-                      >
-                        <ArrowUpIcon />
-                        {t("options.sites.up")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        disabled={index === rules.length - 1}
-                        onClick={() => onChange(rule.id, "down")}
-                      >
-                        <ArrowDownIcon />
-                        {t("options.sites.down")}
-                      </DropdownMenuItem>
-                    </>
+    <ul className="divide-y">
+      {rules.map((rule, index) => {
+        const using = sites.filter((entry) => entry.rules.includes(rule.id))
+        const overridden = rule.paused
+          ? 0
+          : using.filter((entry) => {
+              const { sources } = behaviorForEntry(entry, rules)
+              return SITE_BEHAVIOR_KEYS.some(
+                (key) =>
+                  rule.behavior[key] !== undefined &&
+                  sources[key]?.rule?.id !== rule.id,
+              )
+            }).length
+        let count = t("options.sites.siteCount", { count: using.length })
+        if (!using.length) count = t("options.sites.ruleDialog.unused")
+        if (using.length === 1 && using[0]) count = using[0].site
+        const detail = [
+          rule.paused ? t("options.sites.paused") : null,
+          count,
+          overridden
+            ? t("options.sites.overridden", { count: overridden })
+            : null,
+        ]
+          .filter(Boolean)
+          .join("\u00a0· ")
+        return (
+          <ListRow
+            key={rule.id}
+            name={rule.name}
+            title={
+              <>
+                <LayersIcon className="size-4 shrink-0 text-muted-foreground" />
+                {rule.name}
+              </>
+            }
+            description={
+              behaviorChips(rule.behavior, vaultNames).join("\u00a0· ") ||
+              t("options.sites.nothingSet")
+            }
+            detail={detail}
+            editLabel={t("options.sites.rules.edit", { rule: rule.name })}
+            deleteLabel={t("options.sites.rules.delete", { rule: rule.name })}
+            onEdit={() => onEdit(rule)}
+            onDelete={() => onDelete(rule)}
+            onCopy={() => onCopy(rule)}
+            actions={
+              <>
+                <DropdownMenuItem onClick={() => onChange(rule.id, "toggle")}>
+                  {rule.paused ? <PlayIcon /> : <PauseIcon />}
+                  {t(
+                    rule.paused
+                      ? "options.sites.resume"
+                      : "options.sites.pause",
                   )}
-                </>
-              }
-            />
-          )
-        })}
-      </ul>
-    </Card>
+                </DropdownMenuItem>
+                {rules.length > 1 && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      disabled={index === 0}
+                      onClick={() => onChange(rule.id, "up")}
+                    >
+                      <ArrowUpIcon />
+                      {t("options.sites.up")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={index === rules.length - 1}
+                      onClick={() => onChange(rule.id, "down")}
+                    >
+                      <ArrowDownIcon />
+                      {t("options.sites.down")}
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </>
+            }
+          />
+        )
+      })}
+    </ul>
   )
 }

@@ -287,6 +287,65 @@ describe("E2E 08 — Site rules change what Keyward does on real pages", () => {
     }
   })
 
+  it("keeps adding domains local until the group is explicitly saved", async () => {
+    await extension.clearStorage({ language: "en" })
+    const page = await extension.openExtensionPage("options.html#sites")
+    page.setDefaultTimeout(4500)
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true })
+    const domain = page.getByRole("textbox", {
+      name: "Equivalent domains",
+      exact: true,
+    })
+    const group = page.locator("[data-domain-group]")
+    try {
+      await page.setViewportSize({ width: 380, height: 760 })
+      await page.getByRole("tab", { name: "Domain matching" }).click()
+      await button("Add group").click()
+      expect(await button("Add group").count()).toBe(0)
+      await domain.fill("alpha.example")
+      await button("Add to list").click()
+      expect(
+        await domain.evaluate((field) => field === document.activeElement),
+      ).toBe(true)
+      expect(await button("Save group").isDisabled()).toBe(true)
+      await domain.fill("beta.example")
+      await domain.press("Enter")
+      expect(await button("Save group").isEnabled()).toBe(true)
+      await button("Cancel").click()
+      expect(await group.count()).toBe(0)
+      await button("Add group").click()
+      await domain.fill("alpha.example, beta.example, bad!")
+      await button("Save group").click()
+      expect(await domain.inputValue()).toBe("bad!")
+      expect(await group.count()).toBe(0)
+      await domain.press("Escape")
+      expect(await domain.inputValue()).toBe("")
+      expect(await button("Save group").isEnabled()).toBe(true)
+      await domain.fill("gamma.example")
+      expect(await page.evaluate(documentLayoutFaults)).toEqual([])
+      if (process.env.KEYWARD_UI_SHOTS_DIR)
+        await page.screenshot({
+          path: `${process.env.KEYWARD_UI_SHOTS_DIR}/domain-group-editor.png`,
+          animations: "disabled",
+        })
+      await button("Save group").click()
+      await group.waitFor()
+      await page.reload()
+      await page.getByRole("tab", { name: "Domain matching" }).click()
+      await group.waitFor()
+      for (const value of ["alpha.example", "beta.example", "gamma.example"])
+        expect(await group.textContent()).toContain(value)
+      await button("Add group").click()
+      const edit = button("Edit this group of equivalent domains")
+      expect(await edit.isDisabled()).toBe(true)
+      await button("Cancel").click()
+      expect(await edit.isEnabled()).toBe(true)
+    } finally {
+      await page.close()
+    }
+  })
+
   it("edits site chips, adds independent sites and never replaces another listed host", async () => {
     const linked = (host: string) =>
       siteEntry(host, { autoSubmit: true }, ["work"])
@@ -446,7 +505,14 @@ describe("E2E 08 — Site rules change what Keyward does on real pages", () => {
           .getByRole("main")
           .getByRole("heading", { level: 2 })
           .allTextContents(),
-      ).toEqual(["外观", "网站默认设置", "自动填充", "保存", "浏览器与剪贴板"])
+      ).toEqual([
+        "外观",
+        "诊断日志",
+        "网站默认设置",
+        "自动填充",
+        "保存",
+        "浏览器与剪贴板",
+      ])
       await shot("defaults")
       await page.emulateMedia({ colorScheme: "dark" })
       await shot("defaults-dark")

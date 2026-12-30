@@ -44,6 +44,7 @@ export function SiteFiles() {
             <Button
               variant="ghost"
               size="icon-sm"
+              className="text-muted-foreground hover:text-foreground"
               aria-label={t("options.sites.files")}
             />
           }

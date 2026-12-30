@@ -133,11 +133,14 @@ describe("E2E 04 — Popup Item CRUD, Secure Notes, Search, Folders, Clone, Arch
     expect(buttons.map(({ label }) => label)).toEqual([
       "Sync vaults",
       "Lock all",
+      "Settings",
       "Keyward menu",
     ])
-    const [sync, lock, menu] = buttons
-    if (!sync || !lock || !menu) throw new Error("Missing header action")
-    expect(lock.x - sync.x).toBe(menu.x - lock.x)
+    const [sync, lock, gear, menu] = buttons
+    if (!sync || !lock || !gear || !menu)
+      throw new Error("Missing header action")
+    expect(lock.x - sync.x).toBe(gear.x - lock.x)
+    expect(gear.x - lock.x).toBe(menu.x - gear.x)
     await shot("home")
     await popup.getByText("Incident Runbook").click()
     await path.waitFor()
@@ -162,7 +165,12 @@ describe("E2E 04 — Popup Item CRUD, Secure Notes, Search, Folders, Clone, Arch
     await popup.getByText("Incident Runbook").waitFor()
     await shot("main")
     await mainMenu.click()
-    await popup.getByRole("menuitem", { name: "Settings" }).waitFor()
+    await popup.getByRole("menuitem", { name: "Open in a window" }).waitFor()
+    expect(
+      await popup
+        .getByRole("menuitem", { name: "Settings", exact: true })
+        .count(),
+    ).toBe(0)
     await shot("main-menu")
     const opened = extension.context.waitForEvent("page", { timeout: 6000 })
     await popup.getByRole("menuitem", { name: "Open in a window" }).click()
@@ -174,14 +182,28 @@ describe("E2E 04 — Popup Item CRUD, Secure Notes, Search, Folders, Clone, Arch
     expect(
       await windowPage.getByRole("button", { name: "Work/Infra" }).count(),
     ).toBe(1)
-    await windowPage.getByRole("button", { name: "Keyward menu" }).click()
-    const settings = windowPage.getByRole("menuitem", { name: "Settings" })
+    const settings = windowPage.getByRole("button", {
+      name: "Settings",
+      exact: true,
+    })
     await settings.waitFor()
     expect(
       await windowPage
-        .getByRole("menuitem", { name: "Open in a window" })
+        .getByRole("button", { name: "Open in a window" })
         .count(),
     ).toBe(0)
+    const overflow = windowPage.getByRole("button", { name: "Keyward menu" })
+    if (await overflow.count()) {
+      await overflow.click()
+      await windowPage.getByRole("menu").waitFor()
+      expect(
+        await windowPage
+          .getByRole("menuitem", { name: /Open in a window|Settings/ })
+          .count(),
+      ).toBe(0)
+      await windowPage.keyboard.press("Escape")
+    } else
+      await windowPage.getByRole("button", { name: "Recently used" }).waitFor()
     expect(windowPage.url()).not.toContain("Runbook")
     const options = extension.context.waitForEvent("page", { timeout: 6000 })
     await settings.click()

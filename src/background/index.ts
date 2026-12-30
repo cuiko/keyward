@@ -1,5 +1,6 @@
 import { controlBrowserSaving } from "@/lib/browser-saving"
 import { diagnostics } from "@/lib/diagnostics"
+import type { LogSettingsApi } from "@/lib/log-settings"
 import { RequestRouter } from "@/lib/messaging"
 import {
   announceCodeChange,
@@ -13,7 +14,7 @@ import { loadVaultCrypto } from "@/lib/providers/bitwarden/sdk-loader"
 import { getSettings, settingsItem } from "@/lib/settings"
 import { supportsSidePanel } from "@/lib/side-panel"
 import { announceChanges } from "./announcements"
-import { VAULTS_CHANGED_KEY } from "./api"
+import { type BackgroundApi, VAULTS_CHANGED_KEY } from "./api"
 import { watchAutoLock } from "./auto-lock"
 import { CLEAR_CLIPBOARD_ALARM, clearClipboard } from "./clipboard"
 import { watchCodeSetup } from "./code-setup"
@@ -45,7 +46,7 @@ import { pins } from "./site-pins"
 import { protectLocalStorage, refreshFrames } from "./storage-access"
 import { SubmissionGate } from "./submission-gate"
 import { watchToolbar } from "./toolbar"
-import { configureToolbar } from "./toolbar-mode"
+import { configureToolbar, watchPanelButton } from "./toolbar-mode"
 
 /** The longest time without input that Chrome can wait for before it reports the user idle. */
 const MAX_IDLE_SECONDS = 4 * 60 * 60
@@ -87,7 +88,10 @@ async function runCommand(
 /** Wires the providers to messages, alarms and commands. Listeners are registered synchronously. */
 export function startBackground(): void {
   protectLocalStorage()
-  if (supportsSidePanel()) void configureToolbar().catch(() => {})
+  if (supportsSidePanel()) {
+    watchPanelButton()
+    void configureToolbar().catch(() => {})
+  }
   // Only mark cleanup complete after all stores succeeded. A later start retries failures.
   void retireLegacyForwarding().catch(() => {})
   watchPopupSession()
@@ -117,20 +121,20 @@ export function startBackground(): void {
     onCompleted: (details) => submissionGate.onCompleted(details),
     onErrorOccurred: (details) => submissionGate.onErrorOccurred(details),
   })
-  const activity =
-    __KEYWARD_DEBUG__ && diagnostics
-      ? new ActivityMonitor(diagnostics)
-      : undefined
-  new RequestRouter(
-    createHandlers(
-      providers,
-      { apple, bitwarden },
-      httpAuth,
-      submissionGate,
-      passkeyPrompt,
-    ),
+  const activity = new ActivityMonitor(diagnostics)
+  new RequestRouter<BackgroundApi & LogSettingsApi>(
+    {
+      ...createHandlers(
+        providers,
+        { apple, bitwarden },
+        httpAuth,
+        submissionGate,
+        passkeyPrompt,
+      ),
+      ...activity.handlers,
+    },
     errorCode,
-    activity?.middleware,
+    activity.middleware,
   ).listen(
     createPortHandlers({
       helper: apple.helper,
@@ -190,15 +194,11 @@ export function startBackground(): void {
       void refreshLockedPrompts(providers).catch(() => {})
     },
   )
-  const sessionLog = __KEYWARD_DEBUG__
-    ? diagnostics?.logger("apple", "helper")
-    : undefined
-  const vaultLog = __KEYWARD_DEBUG__
-    ? diagnostics?.logger("worker", "bitwarden")
-    : undefined
+  const sessionLog = diagnostics.logger("apple", "helper")
+  const vaultLog = diagnostics.logger("worker", "bitwarden")
   let appleReady = false
   apple.helper.onChange((state) => {
-    if (__KEYWARD_DEBUG__ && sessionLog) {
+    if (diagnostics.enabled) {
       const fields = {
         phase: state.phase,
         problem: state.problem,
@@ -213,7 +213,7 @@ export function startBackground(): void {
     announce()
   })
   bitwarden.onChange((lockedVaultId) => {
-    if (__KEYWARD_DEBUG__ && lockedVaultId) vaultLog?.info("vault.locked")
+    if (lockedVaultId && diagnostics.enabled) vaultLog.info("vault.locked")
     if (lockedVaultId) void announceVaultLock(lockedVaultId).catch(() => {})
     announce()
   })

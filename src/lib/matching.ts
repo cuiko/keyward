@@ -191,7 +191,6 @@ export function uriMatches(
     case MatchType.Host: {
       const url = parseUrl(withScheme(saved, "http"))
       if (
-        __KEYWARD_DEBUG__ &&
         options.onPortMismatch &&
         url?.hostname === page.hostname &&
         url.port !== page.port

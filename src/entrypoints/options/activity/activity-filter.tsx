@@ -2,6 +2,7 @@ import {
   ArrowDownNarrowWideIcon,
   ArrowUpNarrowWideIcon,
   CircleAlertIcon,
+  ListTreeIcon,
   SearchIcon,
   TriangleAlertIcon,
   XIcon,
@@ -10,8 +11,8 @@ import { useEffect, useRef } from "react"
 import { ChoiceSelect } from "@/components/keyward/choice-select"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { FieldHelp } from "../field-help"
 import { activityLabels } from "./activity-labels"
-import { FieldHelp } from "./field-help"
 import type { ActivityView } from "./use-activity-view"
 
 const channels = [
@@ -60,7 +61,7 @@ export function ActivityFilters({
     input.current?.focus()
   }
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-3 py-2.5">
+    <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 border-b px-2 pb-1.5">
       <div className="relative min-w-0 grow basis-full @min-[45rem]/log:basis-52">
         <SearchIcon className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground" />
         <Input
@@ -69,6 +70,7 @@ export function ActivityFilters({
           onChange={(event) => changeFilter({ query: event.target.value })}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
+              event.preventDefault()
               if (filter.query) clear()
               else input.current?.blur()
             }
@@ -77,7 +79,7 @@ export function ActivityFilters({
           aria-label={text.search}
           autoComplete="off"
           spellCheck={false}
-          className="bg-card pr-9 pl-8"
+          className="border-transparent bg-muted pr-9 pl-8"
         />
         <div className="absolute inset-y-0 right-1 flex items-center">
           {filter.query ? (
@@ -98,7 +100,7 @@ export function ActivityFilters({
         value={filter.channel}
         label={text.channel}
         onChange={(channel) => changeFilter({ channel })}
-        className="min-w-32 bg-card"
+        className="border-transparent px-1.5 text-[13px] hover:bg-muted @max-[28rem]/log:max-w-28"
         names={[
           ["all", text.all],
           ...channels.map((key) => [key, text[key]] as const),
@@ -107,9 +109,10 @@ export function ActivityFilters({
       {(["WARN", "ERROR"] as const).map((level) => (
         <Button
           key={level}
-          variant="outline"
+          variant="ghost"
           size="sm"
           aria-pressed={filter.severity === level}
+          title={level === "ERROR" ? text.failures : text.warnings}
           onClick={() =>
             changeFilter({
               severity: filter.severity === level ? undefined : level,
@@ -117,8 +120,8 @@ export function ActivityFilters({
           }
           className={
             level === "ERROR"
-              ? "aria-pressed:border-destructive/25 aria-pressed:bg-destructive/10 aria-pressed:text-destructive"
-              : "aria-pressed:border-amber-500/30 aria-pressed:bg-amber-500/10"
+              ? "px-1.5 aria-pressed:bg-destructive/10 aria-pressed:text-destructive"
+              : "px-1.5 aria-pressed:bg-amber-500/10"
           }
         >
           {level === "ERROR" ? (
@@ -126,26 +129,38 @@ export function ActivityFilters({
           ) : (
             <TriangleAlertIcon className="text-amber-600 dark:text-amber-400" />
           )}
-          {level === "ERROR" ? text.failures : text.warnings}{" "}
+          <span className="@max-[32rem]/log:sr-only">
+            {level === "ERROR" ? text.failures : text.warnings}{" "}
+          </span>
           {level === "ERROR" ? view.errors : view.warnings}
         </Button>
       ))}
       <Button
         size="sm"
-        variant="outline"
+        variant="ghost"
         aria-pressed={verbose}
-        className="aria-pressed:bg-accent aria-pressed:text-brand-ink"
+        title={text.verbose}
+        className="ml-auto px-1.5 aria-pressed:bg-accent aria-pressed:text-brand-ink"
         onClick={toggleVerbose}
       >
-        {text.verbose}
+        <ListTreeIcon className="@min-[32rem]/log:hidden" />
+        <span className="@max-[32rem]/log:sr-only">{text.verbose}</span>
       </Button>
-      <Button size="sm" variant="outline" onClick={view.reverse}>
+      <Button
+        size="sm"
+        variant="ghost"
+        className="px-1.5"
+        title={view.newestFirst ? text.newestFirst : text.newestLast}
+        onClick={view.reverse}
+      >
         {view.newestFirst ? (
           <ArrowUpNarrowWideIcon />
         ) : (
           <ArrowDownNarrowWideIcon />
         )}
-        {view.newestFirst ? text.newestFirst : text.newestLast}
+        <span className="@max-[32rem]/log:sr-only">
+          {view.newestFirst ? text.newestFirst : text.newestLast}
+        </span>
       </Button>
     </div>
   )

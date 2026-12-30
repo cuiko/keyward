@@ -13,13 +13,23 @@ export function mergeActivity(
 ): ActivitySnapshot {
   const { oldestId, entries, ...state } = update
   if (!previous || oldestId === undefined) return { ...state, entries }
-  const changed = new Map(entries.map((entry) => [entry.id, entry]))
-  const latest = previous.entries[0]?.id ?? 0
-  const next = entries.filter((entry) => entry.id > latest)
+  // A request first admitted on completion may predate rows already on screen.
+  const next = []
+  const changed = entries.values()
+  let row = changed.next().value
   for (const entry of previous.entries) {
     if (entry.id < oldestId) break
-    next.push(changed.get(entry.id) ?? entry)
+    while (row && row.id > entry.id) {
+      next.push(row)
+      row = changed.next().value
+    }
+    if (row?.id === entry.id) {
+      next.push(row)
+      row = changed.next().value
+    } else next.push(entry)
   }
+  if (row) next.push(row)
+  for (const remaining of changed) next.push(remaining)
   return { ...state, entries: next }
 }
 

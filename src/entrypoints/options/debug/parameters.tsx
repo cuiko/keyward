@@ -1,11 +1,13 @@
+import { RotateCcwIcon } from "lucide-react"
 import { useId, useLayoutEffect, useRef } from "react"
 import { ChoiceSelect } from "@/components/keyward/choice-select"
 import { Details } from "@/components/keyward/details"
 import { FormError } from "@/components/keyward/form-field"
+import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
-import { FieldHelp } from "./field-help"
+import { FieldHelp } from "../field-help"
 import { labels } from "./messages"
 import { MethodSelect } from "./method-select"
 import { type Draft, outerUrl } from "./request"
@@ -174,9 +176,21 @@ export function RequestParameters({ editor }: { editor: DraftEditor }) {
   const text = labels()
   const methodId = useId()
   return (
-    <div className="flex min-w-0 flex-col gap-3 px-4 py-3">
+    <div className="flex min-w-0 flex-col gap-2 px-3 py-2">
       <Field className="min-w-0 gap-1.5">
-        <FieldLabel htmlFor={methodId}>{text.method}</FieldLabel>
+        <div className="flex items-center justify-between gap-2">
+          <FieldLabel htmlFor={methodId}>{text.method}</FieldLabel>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="text-muted-foreground"
+            onClick={editor.reset}
+          >
+            <RotateCcwIcon />
+            {text.reset}
+          </Button>
+        </div>
         <MethodSelect
           id={methodId}
           selected={editor.selected}

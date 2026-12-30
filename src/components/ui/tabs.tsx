@@ -19,12 +19,10 @@ function Tabs({
   )
 }
 
-/** Tabs switch panels, while settings use a toggle group. Both use the same
- * track and a single sliding selection, with keyboard focus drawn inside it. */
+/** Tabs switch panels, while settings use a toggle group. They share a track
+ * and item styles. The tab list supplies its own sliding indicator. */
 export const segmentTrack =
   "relative inline-flex h-8 w-fit items-center gap-0 rounded-lg bg-muted p-[3px]"
-export const segmentIndicator =
-  "pointer-events-none absolute rounded-md border border-accent-border bg-accent transition-[left,top,width,height] duration-200 ease-out motion-reduce:transition-none"
 export const segmentItem =
   "relative inline-flex h-full items-center justify-center rounded-md border border-transparent text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:bg-transparent hover:text-foreground focus-visible:border-transparent focus-visible:ring-0 focus-visible:[outline:2px_solid_var(--ring)] focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50"
 
@@ -39,23 +37,21 @@ function TabsList({ className, children, ...props }: TabsPrimitive.List.Props) {
       )}
       {...props}
     >
-      <TabsIndicator />
+      <TabsPrimitive.Indicator
+        data-slot="tabs-indicator"
+        className="pointer-events-none absolute top-(--active-tab-top) h-(--active-tab-height) rounded-md border border-accent-border bg-accent transition-[left,top,width,height] duration-200 ease-out motion-reduce:transition-none"
+        style={({ activeTabPosition: position, activeTabSize: size }) => {
+          if (!position || !size?.width) return
+          // Keep the slide inside the track even when the panel shrinks mid-transition.
+          const track = position.left + size.width + position.right
+          return {
+            left: `${(position.left / track) * 100}%`,
+            width: `${(size.width / track) * 100}%`,
+          }
+        }}
+      />
       {children}
     </TabsPrimitive.List>
-  )
-}
-
-function TabsIndicator({ className, ...props }: TabsPrimitive.Indicator.Props) {
-  return (
-    <TabsPrimitive.Indicator
-      data-slot="tabs-indicator"
-      className={cn(
-        segmentIndicator,
-        "top-(--active-tab-top) left-(--active-tab-left) h-(--active-tab-height) w-(--active-tab-width)",
-        className,
-      )}
-      {...props}
-    />
   )
 }
 

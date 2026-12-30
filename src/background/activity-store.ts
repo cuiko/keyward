@@ -6,7 +6,7 @@ import {
   MAX_ENTRIES,
 } from "@/lib/diagnostics"
 
-const INDEX = "session:debug.extension-activity"
+const INDEX = "session:extension-activity"
 const BLOCK_SIZE = 256
 // At capacity the oldest and newest blocks can both be partial. Recycle their slots
 // so that a cold worker can clear the entire journal without reading unrelated keys.
@@ -59,7 +59,7 @@ export class ActivityStore {
     await storage.removeItems([INDEX, ...allSlots().map(blockKey)])
   }
 
-  async load(onInactive?: () => void): Promise<ActivityHistory | null> {
+  async load(): Promise<ActivityHistory | null> {
     const index = await storage.getItem<Index>(INDEX)
     if (!index) {
       this.saved = undefined
@@ -79,8 +79,6 @@ export class ActivityStore {
         new Set(slots).size !== slots.length
       )
         throw new Error("Invalid activity log index")
-      // A stopped recording cannot observe the request that woke the worker.
-      if (!recording) onInactive?.()
       const stored = await storage.getItems(slots.map(blockKey))
       const blocks = await Promise.all(
         slots.map(

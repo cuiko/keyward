@@ -149,8 +149,7 @@ export class AppleProvider implements VaultProvider {
     page: URL,
     options: ListOptions = {},
   ): Promise<LoginSummary[]> {
-    const listing =
-      __KEYWARD_DEBUG__ && options.trace ? { trace: options.trace } : undefined
+    const listing = options.trace ? { trace: options.trace } : undefined
     const logins = this.listForPage(page.hostname, listing)
     const lookupCodes = () =>
       listing
@@ -161,8 +160,7 @@ export class AppleProvider implements VaultProvider {
       options.withoutCodes
         ? []
         : lookupCodes().catch(() => {
-            if (__KEYWARD_DEBUG__ && listing)
-              listing.trace.result.codeLookupFailed = true
+            if (listing) listing.trace.result.codeLookupFailed = true
             return []
           }),
     ])
@@ -193,9 +191,9 @@ export class AppleProvider implements VaultProvider {
     trace?: ListOptions["trace"],
   ): Promise<SearchResults> {
     const site = searchSite(query)
-    if (__KEYWARD_DEBUG__ && trace) trace.result.siteQuery = site !== null
+    if (trace) trace.result.siteQuery = site !== null
     if (!site) return { logins: [] }
-    if (__KEYWARD_DEBUG__ && trace) {
+    if (trace) {
       trace.result.url = (site.origin + site.pathname).slice(0, 4096)
       return { logins: await this.logins(vaultId, site, { trace }) }
     }
@@ -215,8 +213,8 @@ export class AppleProvider implements VaultProvider {
   ): Promise<Entry[]> {
     const { equivalentDomains } = await getSettings()
     const hosts = [host, ...equivalentDomainsOf(host, equivalentDomains)]
-    const stats = __KEYWARD_DEBUG__ ? options?.trace?.result : undefined
-    if (__KEYWARD_DEBUG__ && stats) {
+    const stats = options?.trace?.result
+    if (stats) {
       stats.hosts = hosts.filter(isHostName).length
       stats.skippedHosts = hosts.length - stats.hosts
     }
@@ -233,13 +231,13 @@ export class AppleProvider implements VaultProvider {
     let portCollisions = 0
     let secondaryHostMatches = 0
     for (const { listedHost, logins } of listings) {
-      if (__KEYWARD_DEBUG__ && stats) candidates += logins.length
+      if (stats) candidates += logins.length
       for (const entry of logins) {
         const savedForListedSite =
           listedHost === host ||
           entry.sites.some((site) => isPartOfSite(site, listedHost))
         if (!savedForListedSite) {
-          if (__KEYWARD_DEBUG__ && stats) siteFiltered++
+          if (stats) siteFiltered++
           continue
         }
         const id = loginId(entry.username, entry.site)
@@ -247,7 +245,6 @@ export class AppleProvider implements VaultProvider {
         if (!previous) {
           distinct.set(id, entry)
           if (
-            __KEYWARD_DEBUG__ &&
             stats &&
             entry.site !== host &&
             entry.sites.some(
@@ -255,7 +252,7 @@ export class AppleProvider implements VaultProvider {
             )
           )
             secondaryHostMatches++
-        } else if (__KEYWARD_DEBUG__ && stats) {
+        } else if (stats) {
           const first = previous.sites[0]
           const next = entry.sites[0]
           if (first !== undefined && next !== undefined && first !== next) {
@@ -265,7 +262,7 @@ export class AppleProvider implements VaultProvider {
         }
       }
     }
-    if (__KEYWARD_DEBUG__ && stats) {
+    if (stats) {
       stats.candidates = candidates
       stats.siteFiltered = siteFiltered
       stats.duplicates = candidates - siteFiltered - distinct.size

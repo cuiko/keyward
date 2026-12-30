@@ -23,6 +23,7 @@ import {
   MatchType,
   type MenuTrigger,
 } from "./setting-values"
+import { isPanelOffset } from "./side-panel"
 import {
   hostOfSavedUri,
   normalizeSharingGlob,
@@ -85,6 +86,8 @@ export interface Settings {
   lockOnSystemLock: boolean
   /** Whether the toolbar button shows how many logins the active tab's page has. */
   loginCountBadge: boolean
+  panelButtonEnabled: boolean
+  panelButtonOffset: number
   theme: "system" | "light" | "dark"
   density: "standard" | "compact"
   /** Interface language; "system" follows the browser. */
@@ -119,6 +122,8 @@ export const defaultSettings: Settings = {
   autoLockMinutes: 15,
   lockOnSystemLock: true,
   loginCountBadge: true,
+  panelButtonEnabled: true,
+  panelButtonOffset: 0.5,
   theme: "system",
   density: "standard",
   language: "system",
@@ -243,6 +248,8 @@ const generalChecks: {
   autoLockMinutes: orNull(oneOf(AUTO_LOCK_MINUTES)),
   lockOnSystemLock: isBoolean,
   loginCountBadge: isBoolean,
+  panelButtonEnabled: isBoolean,
+  panelButtonOffset: isPanelOffset,
   theme: oneOf(["system", "light", "dark"] as const),
   density: oneOf(["standard", "compact"] as const),
   language: oneOf(["system", "zh-CN", "en"] as const),

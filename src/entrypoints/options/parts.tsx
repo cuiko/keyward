@@ -1,78 +1,58 @@
-import {
-  type CSSProperties,
-  type ReactNode,
-  type RefObject,
-  useCallback,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react"
+import { type ReactNode, useCallback, useId, useRef, useState } from "react"
 import { Switch } from "@/components/ui/switch"
-import {
-  segmentIndicator,
-  segmentItem,
-  segmentTrack,
-} from "@/components/ui/tabs"
+import { segmentItem, segmentTrack } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { cn } from "@/lib/utils"
 import { inPanel } from "./navigation"
 
 export function PageHeader({
   title,
-  description,
+  children,
 }: {
   title: string
-  description?: string
+  children?: ReactNode
 }) {
+  if (inPanel) return null
   return (
-    <header className={inPanel ? "sr-only" : "flex flex-col gap-1.5"}>
+    <header className="flex items-center justify-between">
       <h1 className="text-2xl leading-8 font-semibold tracking-tight">
         {title}
       </h1>
-      {description && (
-        <p className="text-sm text-muted-foreground">{description}</p>
-      )}
+      {children}
     </header>
   )
 }
 
-export function Section({
+export function OptionGroup({
   title,
+  description,
   action,
   children,
 }: {
-  title: string
+  title: ReactNode
+  description?: string
   action?: ReactNode
   children: ReactNode
 }) {
   return (
-    <section className="flex flex-col gap-2">
-      <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h2 className="text-[15px] font-semibold">{title}</h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  )
-}
-
-export function Card({
-  className,
-  children,
-}: {
-  className?: string
-  children: ReactNode
-}) {
-  return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-xl border border-border bg-card shadow-xs",
-        className,
+    <section className="grid grid-cols-[minmax(0,1fr)_auto] items-start border-t py-4 first:border-t-0 @min-[42rem]/settings:grid-cols-[12.5rem_minmax(0,1fr)_auto]">
+      <h2 className="flex min-h-8 items-center gap-2.5 text-[17px] leading-6 font-semibold tracking-tight @min-[42rem]/settings:min-h-15 @min-[42rem]/settings:pr-6">
+        {title}
+      </h2>
+      {description && (
+        <p className="col-span-full self-center py-2 text-sm text-muted-foreground @min-[42rem]/settings:col-start-2 @min-[42rem]/settings:col-end-3 @min-[42rem]/settings:row-start-1">
+          {description}
+        </p>
       )}
-    >
-      {children}
-    </div>
+      {action && (
+        <div className="-col-start-2 row-start-1 flex items-center self-center pl-3">
+          {action}
+        </div>
+      )}
+      <div className="@container/settings col-span-full min-w-0 @min-[42rem]/settings:col-start-2">
+        {children}
+      </div>
+    </section>
   )
 }
 
@@ -91,11 +71,17 @@ export function Option({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t px-5 py-4 first:border-t-0 max-sm:gap-x-3 max-sm:px-4 max-sm:has-[>[data-slot=switch]]:flex-nowrap",
+        "flex flex-wrap items-center justify-between gap-x-6 gap-y-2 @max-[480px]/settings:gap-x-3 has-[>[data-slot=switch]]:flex-nowrap",
+        "min-h-15 py-3.5",
         className,
       )}
     >
-      <div className="flex min-w-0 shrink grow basis-[260px] flex-col gap-0.5 [overflow-wrap:anywhere]">
+      <div
+        className={cn(
+          "flex min-w-0 grow flex-col gap-0.5 [overflow-wrap:anywhere]",
+          description && "basis-[260px]",
+        )}
+      >
         <span className="text-sm font-medium">{name}</span>
         {description && (
           <span className="text-[0.8125rem] leading-5 text-muted-foreground">
@@ -160,27 +146,19 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void
   label: string
 }) {
-  const group = useRef<HTMLDivElement>(null)
-  const pressedBox = usePressedBox(group, value)
   return (
     <ToggleGroup
-      ref={group}
       aria-label={label}
       value={[value]}
       onValueChange={([chosen]) => {
         const option = options.find(([optionValue]) => optionValue === chosen)
         if (option) onChange(option[0])
       }}
-      className={cn(segmentTrack, "max-w-full min-w-0 max-sm:w-full")}
-    >
-      {/* Before the options, so they paint over it. */}
-      {pressedBox && (
-        <span
-          aria-hidden="true"
-          className={segmentIndicator}
-          style={pressedBox}
-        />
+      className={cn(
+        segmentTrack,
+        "max-w-full min-w-0 @max-[345px]/settings:w-full",
       )}
+    >
       {options.map(([optionValue, text]) => (
         <ToggleGroupItem
           key={optionValue}
@@ -188,7 +166,7 @@ export function Segmented<T extends string>({
           data-value={optionValue}
           className={cn(
             segmentItem,
-            "shrink max-sm:grow max-[380px]:px-1.5 max-[380px]:text-xs aria-pressed:border-transparent aria-pressed:bg-transparent",
+            "shrink @max-[345px]/settings:grow @max-[440px]/settings:px-1.5 @max-[440px]/settings:text-xs",
           )}
         >
           {text}
@@ -196,39 +174,6 @@ export function Segmented<T extends string>({
       ))}
     </ToggleGroup>
   )
-}
-
-/**
- * Where the pressed option sits within a segmented control, for the background that slides under
- * it as the tab list's does. It is measured again when the control changes size.
- */
-function usePressedBox(
-  group: RefObject<HTMLElement | null>,
-  value: string,
-): CSSProperties | null {
-  const [box, setBox] = useState<CSSProperties | null>(null)
-  useLayoutEffect(() => {
-    const root = group.current
-    if (!root) return
-    const measure = () => {
-      const pressed = root.querySelector<HTMLElement>(
-        `[data-value="${CSS.escape(value)}"]`,
-      )
-      setBox(
-        pressed && {
-          left: pressed.offsetLeft,
-          top: pressed.offsetTop,
-          width: pressed.offsetWidth,
-          height: pressed.offsetHeight,
-        },
-      )
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(root)
-    return () => observer.disconnect()
-  }, [group, value])
-  return box
 }
 
 /** The label of a value in a list of values and their labels. */

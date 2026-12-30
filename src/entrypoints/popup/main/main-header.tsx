@@ -9,6 +9,7 @@ import {
   HistoryIcon,
   LockIcon,
   LogInIcon,
+  type LucideIcon,
   PanelRightCloseIcon,
   RefreshCwIcon,
   SettingsIcon,
@@ -17,6 +18,7 @@ import { type ReactNode, useCallback, useContext, useState } from "react"
 import { callBackground, type VaultView } from "@/background/api"
 import { notify, notifyError } from "@/components/keyward/notify"
 import { SiteIcon } from "@/components/keyward/site-icon"
+import { ViewHeader } from "@/components/keyward/view-header"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -45,6 +47,37 @@ type MenuActions = {
   siteUrl?: string
 }
 
+type HeaderAction = {
+  label: string
+  Icon: LucideIcon
+  onClick: () => void
+  title?: string
+}
+
+function menuItem({ label, Icon, onClick, title }: HeaderAction) {
+  return (
+    <DropdownMenuItem key={label} title={title} onClick={onClick}>
+      <Icon />
+      {label}
+    </DropdownMenuItem>
+  )
+}
+
+function HeaderButton({ label, Icon, onClick }: HeaderAction) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className="text-muted-foreground hover:text-foreground"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+    >
+      <Icon />
+    </Button>
+  )
+}
+
 function MainMenu({
   account,
   onLocked,
@@ -60,100 +93,98 @@ function MainMenu({
   const openOptions = useOpenOptions()
   const popOut = usePopOut()
   const openPasswords = useContext(OpenPasswordsContext)
-  const apple = ready.some((vault) => vault.kind === "apple")
+  const vault: HeaderAction[] = []
+  const extra: HeaderAction[] = []
+  if (ready.length) {
+    vault.push({
+      Icon: HistoryIcon,
+      label: t("popup.recent.title"),
+      onClick: onRecent,
+    })
+    if (host)
+      vault.push({
+        Icon: GlobeIcon,
+        label: t("popup.main.siteRules"),
+        title: t("options.sites.forHost", { host }),
+        onClick: () => openOptions(`sites?host=${encodeURIComponent(host)}`),
+      })
+  }
+  const lock = account?.status === "ready" && ready.length > 1
+  if (rememberMethods && siteUrl)
+    extra.push({
+      Icon: LogInIcon,
+      label: t("popup.method.title"),
+      onClick: () => setOrigin(new URL(siteUrl).origin),
+    })
+  if (copied)
+    extra.push({
+      Icon: ClipboardXIcon,
+      label: t("assist.clear"),
+      onClick: () =>
+        void callBackground("popup.clearClipboard", null).then(
+          () => notify(t("assist.cleared"), "success"),
+          notifyError,
+        ),
+    })
+  if (popOut)
+    extra.push({
+      Icon: AppWindowIcon,
+      label: t("popup.popOut"),
+      onClick: popOut,
+    })
+  if (ready.some((item) => item.kind === "apple"))
+    extra.push({
+      Icon: ExternalLinkIcon,
+      label: t("popup.main.openPasswordsApp"),
+      onClick: () => void openPasswords().catch(notifyError),
+    })
+  if (closePanel)
+    extra.push({
+      Icon: PanelRightCloseIcon,
+      label: t("popup.main.closePanel"),
+      onClick: () => void closePanel?.().catch(notifyError),
+    })
+  const count = vault.length + extra.length + Number(lock)
+  const single = count === 1 ? (vault[0] ?? extra[0]) : undefined
   const label = t("popup.main.menu")
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          aria-label={label}
-          title={label}
-          render={
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-foreground"
-            />
-          }
-        >
-          <EllipsisIcon />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          className="w-auto min-w-40 max-w-[min(20rem,var(--available-width))] [&_[role=menuitem]]:min-h-8 [&_[role=menuitem]]:gap-2 [&_[role=menuitem]]:px-2 [&_svg]:text-muted-foreground"
-        >
-          {ready.length > 0 && (
-            <>
-              <DropdownMenuItem onClick={onRecent}>
-                <HistoryIcon />
-                {t("popup.recent.title")}
-              </DropdownMenuItem>
-              {host && (
-                <DropdownMenuItem
-                  title={t("options.sites.forHost", { host })}
-                  onClick={() =>
-                    openOptions(`sites?host=${encodeURIComponent(host)}`)
-                  }
-                >
-                  <GlobeIcon />
-                  {t("popup.main.siteRules")}
-                </DropdownMenuItem>
-              )}
-              {account?.status === "ready" && ready.length > 1 && (
-                <LockVaultButton menu vault={account} onLocked={onLocked} />
-              )}
+      <HeaderButton
+        label={t("popup.settings")}
+        Icon={SettingsIcon}
+        onClick={() => openOptions()}
+      />
+      {single && <HeaderButton key={single.label} {...single} />}
+      {count > 1 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            aria-label={label}
+            title={label}
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground hover:text-foreground"
+              />
+            }
+          >
+            <EllipsisIcon />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="w-auto min-w-40 max-w-[min(20rem,var(--available-width))] [&_[role=menuitem]]:min-h-8 [&_[role=menuitem]]:gap-2 [&_[role=menuitem]]:px-2 [&_svg]:text-muted-foreground"
+          >
+            {vault.map(menuItem)}
+            {lock && (
+              <LockVaultButton menu vault={account} onLocked={onLocked} />
+            )}
+            {vault.length > 0 && extra.length > 0 && (
               <DropdownMenuSeparator className="mx-2" />
-            </>
-          )}
-          {rememberMethods && siteUrl && (
-            <DropdownMenuItem
-              onClick={() => setOrigin(new URL(siteUrl).origin)}
-            >
-              <LogInIcon />
-              {t("popup.method.title")}
-            </DropdownMenuItem>
-          )}
-          {copied && (
-            <DropdownMenuItem
-              onClick={() =>
-                void callBackground("popup.clearClipboard", null).then(
-                  () => notify(t("assist.cleared"), "success"),
-                  notifyError,
-                )
-              }
-            >
-              <ClipboardXIcon />
-              {t("assist.clear")}
-            </DropdownMenuItem>
-          )}
-          {popOut && (
-            <DropdownMenuItem onClick={popOut}>
-              <AppWindowIcon />
-              {t("popup.popOut")}
-            </DropdownMenuItem>
-          )}
-          {apple && (
-            <DropdownMenuItem
-              onClick={() => void openPasswords().catch(notifyError)}
-            >
-              <ExternalLinkIcon />
-              {t("popup.main.openPasswordsApp")}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem onClick={() => openOptions()}>
-            <SettingsIcon />
-            {t("popup.settings")}
-          </DropdownMenuItem>
-          {closePanel && (
-            <DropdownMenuItem
-              onClick={() => void closePanel?.().catch(notifyError)}
-            >
-              <PanelRightCloseIcon />
-              {t("popup.main.closePanel")}
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+            )}
+            {extra.map(menuItem)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {rememberMethods && origin && (
         <LoginHintDialog origin={origin} close={close} />
       )}
@@ -224,50 +255,34 @@ export function MainHeader({
 }) {
   const ready = vaults.filter((vault) => vault.status === "ready")
   return (
-    <div
-      className={cn(
-        "grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center",
-        tabs && "min-[720px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]",
-      )}
+    <ViewHeader
+      icon={<SiteIcon host={actions.host} className="size-5" />}
+      title={actions.host ?? t("options.vaults.title")}
+      titleHint={actions.host}
+      tabs={tabs}
     >
-      <div className="flex h-14 min-w-0 items-center gap-2 px-4">
-        <SiteIcon host={actions.host} className="size-5" />
-        <h1
-          className="truncate text-[15px] font-semibold tracking-tight"
-          title={actions.host}
+      {/* Focusable while it syncs, as a BusyButton is, but with its own icon turning. */}
+      {syncShown && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="text-muted-foreground hover:text-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
+          aria-label={t("popup.main.sync")}
+          title={t("popup.main.sync")}
+          disabled={syncing}
+          focusableWhenDisabled={syncing}
+          aria-busy={syncing || undefined}
+          onClick={onSync}
         >
-          {actions.host ?? t("options.vaults.title")}
-        </h1>
-      </div>
-      {tabs && (
-        <div className="col-span-full row-start-2 min-w-0 px-4 pb-2 min-[720px]:w-[clamp(348px,38vw,420px)] min-[720px]:p-0 min-[720px]:col-span-1 min-[720px]:col-start-2 min-[720px]:row-start-1">
-          {tabs}
-        </div>
+          {synced ? (
+            <CheckIcon className="text-success" />
+          ) : (
+            <RefreshCwIcon className={cn(syncing && "animate-spin")} />
+          )}
+        </Button>
       )}
-      <div className="flex items-center justify-end gap-0.5 pr-5">
-        {/* Focusable while it syncs, as a BusyButton is, but with its own icon turning. */}
-        {syncShown && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground hover:text-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
-            aria-label={t("popup.main.sync")}
-            title={t("popup.main.sync")}
-            disabled={syncing}
-            focusableWhenDisabled={syncing}
-            aria-busy={syncing || undefined}
-            onClick={onSync}
-          >
-            {synced ? (
-              <CheckIcon className="text-success" />
-            ) : (
-              <RefreshCwIcon className={cn(syncing && "animate-spin")} />
-            )}
-          </Button>
-        )}
-        <LockAction ready={ready} onLockAll={onLockAll} onLocked={onLocked} />
-        <MainMenu ready={ready} onLocked={onLocked} {...actions} />
-      </div>
-    </div>
+      <LockAction ready={ready} onLockAll={onLockAll} onLocked={onLocked} />
+      <MainMenu ready={ready} onLocked={onLocked} {...actions} />
+    </ViewHeader>
   )
 }

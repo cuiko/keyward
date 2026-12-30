@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { fakeBrowser } from "wxt/testing/fake-browser"
 import { storage } from "wxt/utils/storage"
 import { Diagnostics } from "@/lib/diagnostics"
+import { logSession } from "@/lib/log-settings"
 import type { Sender } from "@/lib/messaging"
 import { VaultError } from "@/lib/providers/types"
 import { ActivityStore } from "./activity-store"
@@ -12,6 +13,7 @@ import { fakeProviders } from "./test-support"
 
 beforeEach(() => {
   fakeBrowser.reset()
+  fakeBrowser.alarms.onAlarm.removeAllListeners()
   vi.useFakeTimers()
 })
 afterEach(() => {
@@ -19,7 +21,97 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it("records the first request without an options page and batches session writes", async () => {
+const active = {
+  enabled: true,
+  recording: true,
+  level: "INFO",
+  limitMb: 5,
+  stop: "session",
+} as const
+
+it.each([
+  ["15m", 15],
+  ["1h", 60],
+] as const)(
+  "stops a %s recording at the original deadline even when the alarm arrives late",
+  async (stop, minutes) => {
+    const journal = new Diagnostics()
+    const monitor = new ActivityMonitor(journal)
+    const update = monitor.handlers["options.logging"].handle
+    const started = await update({ enabled: true, stop })
+    const deadline = Date.now() + minutes * 60_000
+    expect(started.until).toBe(deadline)
+    vi.setSystemTime(deadline - 1)
+    expect((await update({ level: "WARN", limitMb: 2 })).until).toBe(deadline)
+    const log = journal.logger("worker", "bitwarden")
+    log.warn("sync.fallback")
+    vi.setSystemTime(deadline)
+    log.error("sync.failed")
+    expect(journal.enabled).toBe(false)
+    expect(journal.snapshot.entries.map((row) => row.operation)).toEqual([
+      "sync.fallback",
+    ])
+    const [alarm] = await fakeBrowser.alarms.getAll()
+    if (!alarm) throw new Error("Missing log alarm")
+    await fakeBrowser.alarms.onAlarm.trigger(alarm)
+    await vi.waitFor(async () =>
+      expect(await logSession.getValue()).toMatchObject({
+        enabled: true,
+        recording: false,
+      }),
+    )
+    await update({ enabled: false })
+    const restarted = Date.now()
+    const fresh = await update({ enabled: true })
+    await fakeBrowser.alarms.onAlarm.trigger(alarm)
+    expect(fresh.until).toBe(restarted + minutes * 60_000)
+    expect(journal.enabled).toBe(true)
+  },
+)
+
+it.each(["session", "manual", "15m", "1h"] as const)(
+  "keeps preferences across browser sessions but carries over only manual recording (%s)",
+  async (stop) => {
+    const start = () =>
+      new ActivityMonitor(new Diagnostics()).handlers["options.logging"].handle
+    const update = start()
+    await update({ enabled: true, level: "ERROR", limitMb: 10, stop })
+    expect(await start()({})).toMatchObject({ enabled: true, recording: true })
+    await fakeBrowser.storage.session.clear()
+    const current = start()
+    expect(await current({})).toMatchObject({
+      enabled: stop === "manual",
+      recording: stop === "manual",
+      level: "ERROR",
+      limitMb: 10,
+      stop,
+    })
+    await current({ enabled: false })
+    await fakeBrowser.storage.session.clear()
+    expect(await start()({})).toMatchObject({
+      enabled: false,
+      recording: false,
+      level: "ERROR",
+      limitMb: 10,
+      stop,
+    })
+  },
+)
+
+it("does not restore an expired timer or let an old log grant consent", async () => {
+  await logSession.setValue({ ...active, stop: "15m", until: Date.now() - 1 })
+  const journal = new Diagnostics()
+  const monitor = new ActivityMonitor(journal)
+  expect(await monitor.handlers["options.logging"].handle({})).toMatchObject({
+    enabled: true,
+    recording: false,
+  })
+  expect(journal.enabled).toBe(false)
+  expect((await logSession.getValue())?.recording).toBe(false)
+})
+
+it("records the first request after opt-in without an options page and batches session writes", async () => {
+  await logSession.setValue(active)
   const journal = new Diagnostics()
   const save = vi.spyOn(ActivityStore.prototype, "save").mockResolvedValue()
   const preference = vi.spyOn(storage, "setItem")
@@ -39,7 +131,7 @@ it("records the first request without an options page and batches session writes
 })
 
 it("honors a saved stop and limit without a session and through a stale recording", async () => {
-  await storage.setItem("local:debug.activity-preferences", {
+  await storage.setItem("local:logging.preferences", {
     recording: false,
     limitMb: 2,
   })
@@ -66,6 +158,7 @@ it("honors a saved stop and limit without a session and through a stale recordin
 })
 
 it("restores a recording before routing the first request and keeps page paths and matching totals", async () => {
+  await logSession.setValue(active)
   await new ActivityStore().save({
     recording: true,
     entries: [],
@@ -118,7 +211,7 @@ it("restores a recording before routing the first request and keeps page paths a
 it("passes through an action failure while recording just its stable error code", async () => {
   const journal = new Diagnostics()
   const monitor = new ActivityMonitor(journal)
-  journal.setRecording(true)
+  await monitor.handlers["options.logging"].handle({ enabled: true })
   const error = new VaultError("private-error", "notFound")
   await expect(
     monitor.middleware(
@@ -147,14 +240,29 @@ it("passes through an action failure while recording just its stable error code"
   expect(JSON.stringify(journal.snapshot)).not.toContain("private-")
 })
 
-it("routes a new request without waiting for stopped history to decompress", async () => {
-  const restored = Promise.withResolvers<null>()
-  const loading = vi
-    .spyOn(ActivityStore.prototype, "load")
-    .mockImplementation((onInactive) => {
-      onInactive?.()
-      return restored.promise
-    })
+it("dispatches directly when logging is off, including after disabling a recording", async () => {
+  const monitor = new ActivityMonitor(new Diagnostics())
+  const update = monitor.handlers["options.logging"].handle
+  const submit = () =>
+    monitor.middleware(
+      {
+        type: "content.submitted",
+        sender: { kind: "contentScript" },
+        fields: {},
+      },
+      () => "handled",
+    )
+  await update({})
+  expect(submit()).toBe("handled")
+  await update({ enabled: true })
+  await update({ enabled: false })
+  expect(submit()).toBe("handled")
+})
+
+it("does not touch history or inherit old debug consent on a fresh session", async () => {
+  await storage.setItem("local:debug.activity-preferences", { recording: true })
+  const loading = vi.spyOn(ActivityStore.prototype, "load")
+  const saving = vi.spyOn(ActivityStore.prototype, "save")
   const journal = new Diagnostics()
   const monitor = new ActivityMonitor(journal)
   const next = vi.fn(() => "done")
@@ -163,8 +271,9 @@ it("routes a new request without waiting for stopped history to decompress", asy
     next,
   )
   await vi.waitFor(() => expect(next).toHaveBeenCalledOnce())
-  expect(loading).toHaveBeenCalledOnce()
-  restored.resolve(null)
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(loading).not.toHaveBeenCalled()
+  expect(saving).not.toHaveBeenCalled()
   await expect(request).resolves.toBe("done")
   expect(journal.snapshot.entries).toEqual([])
 })
@@ -172,7 +281,7 @@ it("routes a new request without waiting for stopped history to decompress", asy
 it("keeps the menu close reply null and records the serialized decision once, without a token or a second lookup", async () => {
   const journal = new Diagnostics()
   const monitor = new ActivityMonitor(journal)
-  journal.setRecording(true)
+  await monitor.handlers["options.logging"].handle({ enabled: true })
   const handlers = contentHandlers(fakeProviders([]).providers)
   const content = (frameId = 0) =>
     ({ kind: "contentScript", frameId, tab: { id: 5 } }) as Sender
@@ -192,8 +301,7 @@ it("keeps the menu close reply null and records the serialized decision once, wi
       () => handlers["content.closeMenu"].handle(fields, sender),
     )
     expect(reply).toBeNull()
-    if (!__KEYWARD_DEBUG__ || !journal.enabled)
-      expect(sender).not.toHaveProperty("menuDismissed")
+    if (!journal.enabled) expect(sender).not.toHaveProperty("menuDismissed")
   }
   await close("private-stale-menu")
   await close(opened.token, 1)
@@ -210,11 +318,12 @@ it("keeps the menu close reply null and records the serialized decision once, wi
     true,
     true,
   ])
-  expect(entries.slice(1).map((row) => row.result?.dismissed)).toEqual(
-    __KEYWARD_DEBUG__
-      ? [false, false, true, false]
-      : [undefined, undefined, undefined, undefined],
-  )
+  expect(entries.slice(1).map((row) => row.result?.dismissed)).toEqual([
+    false,
+    false,
+    true,
+    false,
+  ])
   const serialized = JSON.stringify(entries)
   expect(serialized).not.toContain(opened.token)
   expect(serialized).not.toMatch(/private-stale-menu|"token"|REDACTED/)

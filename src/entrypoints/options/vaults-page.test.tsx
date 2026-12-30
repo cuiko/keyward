@@ -65,6 +65,28 @@ afterEach(() => {
 })
 
 describe("Vaults settings", () => {
+  it("shows each server once when the same email is used on two servers", async () => {
+    const email = "reader@example.test"
+    background.accounts = ["first.example.test", "second.example.test"].map(
+      (host) => ({
+        ...account(email, NOW),
+        id: host,
+        server: `https://${host}`,
+        label: `${email} · ${host}`,
+        labelLines: [email, host],
+      }),
+    )
+    const { container } = render(<VaultsPage />)
+    expect(await screen.findAllByText(email)).toHaveLength(2)
+    for (const host of ["first.example.test", "second.example.test"]) {
+      expect(container.textContent?.split(host)).toHaveLength(2)
+      const actions = screen.getByRole("group", { name: `${email} · ${host}` })
+      expect(
+        within(actions).getByRole("button", { name: "Sign out" }),
+      ).toBeTruthy()
+    }
+  })
+
   it("shows the date of a sync from before today, and only the time of today's", async () => {
     background.accounts = [
       account("today@example.com", new Date(2026, 11, 5, 9, 30)),
@@ -113,13 +135,13 @@ describe("Vaults settings", () => {
   })
 })
 
-describe("the Passwords card", () => {
+describe("the Passwords section", () => {
   beforeEach(() => {
     background.accounts = []
     background.appleSetup = { reached: true }
   })
 
-  /** Renders the page on `os` and waits until it has drawn the Bitwarden card. */
+  /** Renders the page on `os` and waits until it has drawn the Bitwarden section. */
   async function renderOn(os: string): Promise<void> {
     vi.spyOn(fakeBrowser.runtime, "getPlatformInfo").mockImplementation(
       (async () => ({ os, arch: "arm64", nacl_arch: "arm" })) as never,

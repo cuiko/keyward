@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
-import { FieldHelp } from "./field-help"
+import { FieldHelp } from "../field-help"
 import { fieldHint, labels } from "./messages"
 import type {
   FieldRow,
@@ -15,7 +15,7 @@ import type {
 } from "./request"
 
 const columns =
-  "@sm:grid-cols-[minmax(var(--key-width),1fr)_6.25rem_minmax(0,1.65fr)_1.75rem]"
+  "@min-[22rem]:grid-cols-[minmax(min(var(--key-width),24cqw),1fr)_5.75rem_minmax(0,1.65fr)_1.75rem]"
 
 function MessageRow({
   field,
@@ -53,9 +53,9 @@ function MessageRow({
   return (
     <div
       className={cn(
-        "grid min-w-0 grid-cols-[minmax(0,1fr)_6.75rem_1.75rem] items-start gap-2 px-2.5 py-2.5",
+        "grid min-w-0 grid-cols-[minmax(0,1fr)_6.75rem_1.75rem] items-start gap-2 py-1.5",
         !single && columns,
-        !single && "@sm:[&_[data-slot=field-label]]:sr-only",
+        !single && "@min-[22rem]:[&_[data-slot=field-label]]:sr-only",
       )}
     >
       <FormField label={text.fieldName} htmlFor={keyId} size="sm">
@@ -103,7 +103,12 @@ function MessageRow({
           onChange={(type) => update({ type })}
         />
       </FormField>
-      <div className={cn("col-span-full min-w-0", !single && "@sm:col-span-1")}>
+      <div
+        className={cn(
+          "col-span-full min-w-0",
+          !single && "@min-[22rem]:col-span-1",
+        )}
+      >
         <FormField label={text.fieldValue} htmlFor={valueId} size="sm">
           {multiline ? (
             <Textarea
@@ -143,7 +148,7 @@ function MessageRow({
         variant="ghost"
         className={cn(
           "col-start-3 row-start-1 mt-5.5 text-muted-foreground hover:text-destructive",
-          !single && "@sm:col-start-4 @sm:mt-0.5",
+          !single && "@min-[22rem]:col-start-4 @min-[22rem]:mt-0.5",
         )}
         aria-label={text.removeField}
         title={text.removeField}
@@ -188,10 +193,10 @@ export function MessageFieldsEditor({
     target?.focus()
   }, [fields])
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-1">
       <div
         className={cn(
-          "divide-y overflow-hidden rounded-lg border",
+          "divide-y",
           // Reserve room for the editable name, padding and its help button.
           fields.some((field) => field.key.length > 10)
             ? "[--key-width:9.75rem]"
@@ -208,7 +213,7 @@ export function MessageFieldsEditor({
             aria-hidden
             className={cn(
               columns,
-              "hidden min-w-0 gap-2 bg-muted/50 px-2.5 py-2 text-xs font-medium text-muted-foreground @sm:grid",
+              "hidden min-w-0 gap-2 pb-1.5 text-xs font-medium text-muted-foreground @min-[22rem]:grid",
             )}
           >
             <span>{text.fieldName}</span>

@@ -45,8 +45,8 @@ function fakeNativePort() {
 
 afterEach(() => {
   vi.useRealTimers()
-  diagnostics?.setRecording(false)
-  diagnostics?.clear()
+  diagnostics.setRecording(false)
+  diagnostics.clear()
   vi.restoreAllMocks()
 })
 
@@ -120,118 +120,107 @@ describe("HelperPort.request", () => {
     helper.reply({ cmd: Cmd.OneTimeCodeAvailable })
     helper.reply({ cmd: Cmd.Hello })
     await pending
-    if (__KEYWARD_DEBUG__) {
-      expect(begin.mock.results.map(({ value }) => value)).toStrictEqual([
-        undefined,
-        undefined,
-      ])
-      expect(event).toHaveBeenCalledOnce()
-      expect(diagnostics?.snapshot.entries).toEqual([])
-    } else {
-      expect(begin).not.toHaveBeenCalled()
-      expect(event).not.toHaveBeenCalled()
-    }
+
+    expect(begin).not.toHaveBeenCalled()
+    expect(event).not.toHaveBeenCalled()
   })
 
-  it.runIf(__KEYWARD_DEBUG__)(
-    "reports one safe activity per request, post and known notification in debug builds",
-    async () => {
-      const { helper, port, sent, answer } = openPort()
-      const message = { cmd: 42, payload: "fixture-only", url: "example.test" }
-      diagnostics?.setRecording(true)
-      const begin = vi.spyOn(Diagnostics.prototype, "begin")
-      const event = vi.spyOn(Diagnostics.prototype, "event")
-      const stats = { action: 5, frames: 2 }
-      const pending = port.request(message, {
-        timeoutMs: 1000,
-        replyCmd: 7,
-        tagged: true,
-        parentId: 23,
-        stats,
-      })
-      const request = sent()[0]
-      expect(request).not.toHaveProperty("stats")
-      expect(request).not.toHaveProperty("parentId")
-      helper.reply({ cmd: Cmd.OneTimeCodeAvailable, payload: "fixture" })
-      helper.reply({ cmd: 41, payload: "ignored" })
-      expect(diagnostics?.snapshot.entries.map(({ status }) => status)).toEqual(
-        ["event", "pending"],
-      )
-      answer(request, { cmd: 7, payload: "reply" })
-      await pending
-      port.post({ cmd: Cmd.LaunchPasswordsApp, searchQueryURL: "example.test" })
-      expect(begin.mock.calls).toStrictEqual([
-        [
-          {
-            channel: "apple",
-            source: "background",
-            operation: "Custom",
-            cmd: 42,
-            replyCmd: 7,
-            parentId: 23,
-            params: {
-              ...stats,
-              tagged: true,
-              newestOnly: false,
-              hasTimeout: true,
-              timeoutMs: 1000,
-            },
+  it("reports one safe activity per request, post and known notification while recording", async () => {
+    const { helper, port, sent, answer } = openPort()
+    const message = { cmd: 42, payload: "fixture-only", url: "example.test" }
+    diagnostics.setRecording(true)
+    const begin = vi.spyOn(Diagnostics.prototype, "begin")
+    const event = vi.spyOn(Diagnostics.prototype, "event")
+    const stats = { action: 5, frames: 2 }
+    const pending = port.request(message, {
+      timeoutMs: 1000,
+      replyCmd: 7,
+      tagged: true,
+      parentId: 23,
+      stats,
+    })
+    const request = sent()[0]
+    expect(request).not.toHaveProperty("stats")
+    expect(request).not.toHaveProperty("parentId")
+    helper.reply({ cmd: Cmd.OneTimeCodeAvailable, payload: "fixture" })
+    helper.reply({ cmd: 41, payload: "ignored" })
+    expect(diagnostics.snapshot.entries.map(({ status }) => status)).toEqual([
+      "event",
+      "pending",
+    ])
+    answer(request, { cmd: 7, payload: "reply" })
+    await pending
+    port.post({ cmd: Cmd.LaunchPasswordsApp, searchQueryURL: "example.test" })
+    expect(begin.mock.calls).toStrictEqual([
+      [
+        {
+          channel: "apple",
+          source: "background",
+          operation: "Custom",
+          cmd: 42,
+          replyCmd: 7,
+          parentId: 23,
+          params: {
+            ...stats,
+            tagged: true,
+            newestOnly: false,
+            hasTimeout: true,
+            timeoutMs: 1000,
           },
-        ],
-        [
-          {
-            channel: "apple",
-            source: "background",
-            operation: "LaunchPasswordsApp",
-            cmd: Cmd.LaunchPasswordsApp,
-          },
-        ],
-      ])
-      expect(event).toHaveBeenCalledExactlyOnceWith({
-        channel: "apple",
-        source: "helper",
-        operation: "OneTimeCodeAvailable",
-        cmd: Cmd.OneTimeCodeAvailable,
-      })
-      expect(diagnostics?.snapshot.entries.map(({ status }) => status)).toEqual(
-        ["ok", "event", "ok"],
-      )
-    },
-  )
+        },
+      ],
+      [
+        {
+          channel: "apple",
+          source: "background",
+          operation: "LaunchPasswordsApp",
+          cmd: Cmd.LaunchPasswordsApp,
+        },
+      ],
+    ])
+    expect(event).toHaveBeenCalledExactlyOnceWith({
+      channel: "apple",
+      source: "helper",
+      operation: "OneTimeCodeAvailable",
+      cmd: Cmd.OneTimeCodeAvailable,
+    })
+    expect(diagnostics.snapshot.entries.map(({ status }) => status)).toEqual([
+      "ok",
+      "event",
+      "ok",
+    ])
+  })
 
-  it.runIf(__KEYWARD_DEBUG__)(
-    "records terminal reasons once without passing exception text to diagnostics",
-    async () => {
-      diagnostics?.setRecording(true)
-      vi.useFakeTimers()
-      const { helper, port } = openPort()
-      const message = { cmd: Cmd.Hello }
-      const options = { timeoutMs: 1000, newestOnly: true }
-      const first = port.request(message, options)
-      const controller = new AbortController()
-      const second = port.request(message, {
-        ...options,
-        signal: controller.signal,
-      })
-      await expect(first).rejects.toThrow("Replaced")
-      controller.abort(new Error("fixture-only"))
-      await expect(second).rejects.toThrow("fixture-only")
-      const timedOut = expect(port.request(message, options)).rejects.toThrow()
-      await vi.advanceTimersByTimeAsync(1000)
-      await timedOut
-      const waiting = port.request(message, options)
-      helper.close("fixture-only")
-      await expect(waiting).rejects.toThrow("fixture-only")
-      const entries = diagnostics?.snapshot.entries
-      expect(entries).toMatchObject([
-        { status: "error", error: "disconnected" },
-        { status: "error", error: "timeout" },
-        { status: "cancelled", error: "cancelled" },
-        { status: "cancelled", error: "superseded" },
-      ])
-      expect(JSON.stringify(entries)).not.toContain("fixture-only")
-    },
-  )
+  it("records terminal reasons once without passing exception text to diagnostics", async () => {
+    diagnostics.setRecording(true)
+    vi.useFakeTimers()
+    const { helper, port } = openPort()
+    const message = { cmd: Cmd.Hello }
+    const options = { timeoutMs: 1000, newestOnly: true }
+    const first = port.request(message, options)
+    const controller = new AbortController()
+    const second = port.request(message, {
+      ...options,
+      signal: controller.signal,
+    })
+    await expect(first).rejects.toThrow("Replaced")
+    controller.abort(new Error("fixture-only"))
+    await expect(second).rejects.toThrow("fixture-only")
+    const timedOut = expect(port.request(message, options)).rejects.toThrow()
+    await vi.advanceTimersByTimeAsync(1000)
+    await timedOut
+    const waiting = port.request(message, options)
+    helper.close("fixture-only")
+    await expect(waiting).rejects.toThrow("fixture-only")
+    const entries = diagnostics.snapshot.entries
+    expect(entries).toMatchObject([
+      { status: "error", error: "disconnected" },
+      { status: "error", error: "timeout" },
+      { status: "cancelled", error: "cancelled" },
+      { status: "cancelled", error: "superseded" },
+    ])
+    expect(JSON.stringify(entries)).not.toContain("fixture-only")
+  })
 
   it("keeps pushes separate from replies even when the requested command matches", async () => {
     const { helper, port, onNotification } = openPort()
@@ -317,26 +306,23 @@ describe("HelperPort.request", () => {
     await expect(save).resolves.toMatchObject({ answers: "save" })
   })
 
-  it.runIf(__KEYWARD_DEBUG__)(
-    "reports unlimited waits without inventing a timeout or parent",
-    async () => {
-      const { port, sent, answer } = openPort()
-      diagnostics?.setRecording(true)
-      const waiting = port.request(
-        { cmd: passwordCmd },
-        { timeoutMs: null, newestOnly: true },
-      )
-      answer(sent()[0], { cmd: passwordCmd })
-      await waiting
-      const entry = diagnostics?.snapshot.entries[0]
-      expect(entry?.params).toStrictEqual({
-        tagged: false,
-        newestOnly: true,
-        hasTimeout: false,
-      })
-      expect(entry).not.toHaveProperty("parentId")
-    },
-  )
+  it("reports unlimited waits without inventing a timeout or parent", async () => {
+    const { port, sent, answer } = openPort()
+    diagnostics.setRecording(true)
+    const waiting = port.request(
+      { cmd: passwordCmd },
+      { timeoutMs: null, newestOnly: true },
+    )
+    answer(sent()[0], { cmd: passwordCmd })
+    await waiting
+    const entry = diagnostics.snapshot.entries[0]
+    expect(entry?.params).toStrictEqual({
+      tagged: false,
+      newestOnly: true,
+      hasTimeout: false,
+    })
+    expect(entry).not.toHaveProperty("parentId")
+  })
 
   it("lets a newer read replace one still waiting, and drops the late answer to the old one", async () => {
     const { port, sent, answer } = openPort()
@@ -408,7 +394,7 @@ describe("HelperPort.request", () => {
   })
 })
 
-describe.runIf(__KEYWARD_DEBUG__)("encrypted command activity", () => {
+describe("encrypted command activity", () => {
   async function recording(open: () => Promise<Record<string, unknown>>) {
     const native = fakeNativePort()
     const helper = new HelperSession()
@@ -426,7 +412,7 @@ describe.runIf(__KEYWARD_DEBUG__)("encrypted command activity", () => {
         payload: { SMSG: "private-sealed-reply" },
       })
     })
-    diagnostics?.setRecording(true)
+    diagnostics.setRecording(true)
     return { helper, sent: native.port.postMessage }
   }
 
@@ -453,7 +439,7 @@ describe.runIf(__KEYWARD_DEBUG__)("encrypted command activity", () => {
       options,
     )
     await decoding.promise
-    expect(diagnostics?.snapshot.entries).toMatchObject([
+    expect(diagnostics.snapshot.entries).toMatchObject([
       { status: "pending", parentId: 81, params: { url: "127.0.0.1" } },
     ])
     const next = await helper.query(
@@ -462,7 +448,7 @@ describe.runIf(__KEYWARD_DEBUG__)("encrypted command activity", () => {
       { ...options, parentId: 82 },
     )
     expect(next.STATUS).toBe(QueryStatus.NoResults)
-    expect(diagnostics?.snapshot.entries).toMatchObject([
+    expect(diagnostics.snapshot.entries).toMatchObject([
       {
         status: "ok",
         parentId: 82,
@@ -479,7 +465,7 @@ describe.runIf(__KEYWARD_DEBUG__)("encrypted command activity", () => {
     }
     pending.resolve(reply)
     await expect(first).resolves.toBe(reply)
-    const entries = diagnostics?.snapshot.entries
+    const entries = diagnostics.snapshot.entries
     expect(entries).toHaveLength(2)
     expect(entries?.[1]?.result).toStrictEqual({ queryStatus: 0, entries: 2 })
     expect(JSON.stringify(entries)).not.toContain("private-")
@@ -521,7 +507,7 @@ describe.runIf(__KEYWARD_DEBUG__)("encrypted command activity", () => {
           { timeoutMs: 3000 },
         ),
       ).rejects.toMatchObject({ code })
-      const rows = diagnostics?.snapshot.entries
+      const rows = diagnostics.snapshot.entries
       expect(rows).toMatchObject([{ status: "error", error }])
       expect(rows?.[0]?.params).not.toHaveProperty("url")
       if (typeof STATUS === "number")
@@ -543,10 +529,10 @@ describe.runIf(__KEYWARD_DEBUG__)("encrypted command activity", () => {
       ),
     ).rejects.toMatchObject({ code: "locked" })
     expect(helper.getState().phase).toBe("unpaired")
-    expect(diagnostics?.snapshot.entries).toMatchObject([
+    expect(diagnostics.snapshot.entries).toMatchObject([
       { status: "error", error: "invalidResponse" },
     ])
-    expect(JSON.stringify(diagnostics?.snapshot)).not.toContain("private-")
+    expect(JSON.stringify(diagnostics.snapshot)).not.toContain("private-")
   })
 
   it("records only the numeric status for other commands and preserves raw exchange behavior", async () => {
@@ -566,7 +552,7 @@ describe.runIf(__KEYWARD_DEBUG__)("encrypted command activity", () => {
         { timeoutMs: 1000 },
       ),
     ).resolves.toBe(response)
-    const [row] = diagnostics?.snapshot.entries ?? []
+    const [row] = diagnostics.snapshot.entries
     expect(row).toMatchObject({ status: "error", error: "apple.query" })
     expect(row?.params).not.toHaveProperty("url")
     expect(row?.result).toStrictEqual({ queryStatus: 31 })

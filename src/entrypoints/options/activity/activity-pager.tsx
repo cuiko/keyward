@@ -41,7 +41,7 @@ export function ActivityRange({
     <div className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
       <Button
         size="icon-xs"
-        variant="outline"
+        variant="ghost"
         aria-label={text.previous}
         disabled={!start}
         onClick={() => onChange(-1)}
@@ -53,7 +53,7 @@ export function ActivityRange({
       </span>
       <Button
         size="icon-xs"
-        variant="outline"
+        variant="ghost"
         aria-label={text.next}
         disabled={end === total}
         onClick={() => onChange(1)}

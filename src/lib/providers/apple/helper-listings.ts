@@ -39,17 +39,17 @@ interface Observation {
 }
 
 function countListing(
-  observation: Observation | undefined,
+  observation: Observation,
   trace: ListingOptions["trace"],
 ) {
-  if (!trace || !observation?.counts) return
+  if (!trace || !observation.counts) return
   const { counts } = observation
   for (const key of Object.keys(counts) as CountKey[])
     trace.result[key] = Number(trace.result[key] ?? 0) + counts[key]
 }
 
 interface SentListing<T> {
-  observation?: Observation
+  observation: Observation
   result: Promise<T>
   /** When the reply came; null while it is on its way. */
   answeredAt: number | null
@@ -92,21 +92,21 @@ export class HelperListings {
     listings: Map<string, SentListing<T>>,
     request: string,
     options: ListingOptions,
-    send: (observation?: Observation) => Promise<T>,
+    send: (observation: Observation) => Promise<T>,
   ): Promise<T> {
     const latest = listings.get(request)
     if (
       latest?.answeredAt === null ||
       (options.recent && latest && isRecent(latest))
     ) {
-      if (__KEYWARD_DEBUG__ && latest.answeredAt === null && options.trace) {
+      if (latest.answeredAt === null && options.trace) {
         const { result } = options.trace
         result.sharedRequests = Number(result.sharedRequests ?? 0) + 1
         // A traced caller may join a request that started before recording.
-        if (latest.observation) latest.observation.enabled = true
+        latest.observation.enabled = true
       }
       const result = await latest.result
-      if (__KEYWARD_DEBUG__) countListing(latest.observation, options.trace)
+      countListing(latest.observation, options.trace)
       return structuredClone(result)
     }
     for (const cache of [this.logins, this.codes]) {
@@ -115,19 +115,17 @@ export class HelperListings {
           cache.delete(name)
       }
     }
-    const observation = __KEYWARD_DEBUG__
-      ? { enabled: !!options.trace }
-      : undefined
+    const observation = { enabled: !!options.trace }
     const listing: SentListing<T> = {
-      result: __KEYWARD_DEBUG__ ? send(observation) : send(),
+      result: send(observation),
       answeredAt: null,
+      observation,
     }
-    if (__KEYWARD_DEBUG__) listing.observation = observation
     listings.set(request, listing)
     try {
       const result = await listing.result
       listing.answeredAt = Date.now()
-      if (__KEYWARD_DEBUG__) countListing(observation, options.trace)
+      countListing(observation, options.trace)
       return structuredClone(result)
     } catch (error) {
       if (listings.get(request) === listing) listings.delete(request)
@@ -137,16 +135,15 @@ export class HelperListings {
 
   listLogins(host: string, options: ListingOptions): Promise<SiteListing> {
     return this.list(this.logins, host, options, async (observation) => {
-      const reply =
-        __KEYWARD_DEBUG__ && options.trace
-          ? await this.commands.getLoginNamesForUrl(host, options.trace.id)
-          : await this.commands.getLoginNamesForUrl(host)
+      const reply = options.trace
+        ? await this.commands.getLoginNamesForUrl(host, options.trace.id)
+        : await this.commands.getLoginNamesForUrl(host)
       const slots = entrySlots(reply)
       const entries = slots.filter(isRecord)
       const logins = entries
         .filter(isLoginEntry)
         .map((entry) => entryOf(entry, host))
-      if (__KEYWARD_DEBUG__ && observation?.enabled) {
+      if (observation.enabled) {
         const listed = slots.length
         const neverSavedEntries = entries.filter(isNeverSavedEntry).length
         observation.counts = {
@@ -170,10 +167,9 @@ export class HelperListings {
     const host = page.hostname
     return this.list(this.codes, frameURLs.join(" "), options, () =>
       this.codeListings(async () => {
-        const reply =
-          __KEYWARD_DEBUG__ && options.trace
-            ? await this.commands.getOneTimeCodes(frameURLs, options.trace.id)
-            : await this.commands.getOneTimeCodes(frameURLs)
+        const reply = options.trace
+          ? await this.commands.getOneTimeCodes(frameURLs, options.trace.id)
+          : await this.commands.getOneTimeCodes(frameURLs)
         return entriesOf(reply)
           .filter((entry) => entry.source === TOTP_SOURCE)
           .map((entry) => codeEntryOf(entry, host))

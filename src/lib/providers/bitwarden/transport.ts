@@ -202,8 +202,8 @@ export class BitwardenTransport {
       headers.set(key, value)
     })
     if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`)
-    const span = __KEYWARD_DEBUG__
-      ? diagnostics?.begin({
+    const span = diagnostics.enabled
+      ? diagnostics.begin({
           channel: "http",
           source: "bitwarden",
           ...bitwardenHttpActivity(
@@ -216,7 +216,7 @@ export class BitwardenTransport {
           ...(parentId !== undefined && { parentId }),
         })
       : undefined
-    const started = __KEYWARD_DEBUG__ && span ? performance.now() : 0
+    const started = span ? performance.now() : 0
     const timeout = setTimeout(
       () => request.abort(timeoutError()),
       RESPONSE_TIMEOUT_MS,
@@ -225,19 +225,17 @@ export class BitwardenTransport {
     try {
       response = await fetchService(url, requestInit)
     } catch (error) {
-      if (__KEYWARD_DEBUG__)
-        span?.finish({
-          status: "error",
-          error: request.signal.aborted ? "timeout" : "network",
-        })
+      span?.finish({
+        status: "error",
+        error: request.signal.aborted ? "timeout" : "network",
+      })
       throw new NetworkError("The server could not be reached", {
         cause: error,
       })
     } finally {
       clearTimeout(timeout)
     }
-    const headersMs =
-      __KEYWARD_DEBUG__ && span ? Math.round(performance.now() - started) : 0
+    const headersMs = span ? Math.round(performance.now() - started) : 0
     const httpStatus = response.status
     try {
       if (response.body && !NO_CONTENT_STATUSES.has(httpStatus))
@@ -247,20 +245,18 @@ export class BitwardenTransport {
           headers: response.headers,
         })
       const result = await read(response)
-      if (__KEYWARD_DEBUG__)
-        span?.finish(
-          response.ok
-            ? { status: "ok", httpStatus, result: { headersMs } }
-            : { status: "error", error: "http", httpStatus },
-        )
+      span?.finish(
+        response.ok
+          ? { status: "ok", httpStatus, result: { headersMs } }
+          : { status: "error", error: "http", httpStatus },
+      )
       return result
     } catch (error) {
-      if (__KEYWARD_DEBUG__)
-        span?.finish({
-          status: "error",
-          httpStatus,
-          error: responseFailure(request.signal, response.ok, error),
-        })
+      span?.finish({
+        status: "error",
+        httpStatus,
+        error: responseFailure(request.signal, response.ok, error),
+      })
       throw error
     }
   }

@@ -1,4 +1,4 @@
-import { AppWindowIcon, ChevronLeftIcon } from "lucide-react"
+import { AppWindowIcon } from "lucide-react"
 import {
   createContext,
   type ReactNode,
@@ -6,12 +6,11 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
-  useRef,
 } from "react"
 import { openConnectPasswords } from "@/components/keyward/connect-passwords"
+import { ViewHeader } from "@/components/keyward/view-header"
 import { Button } from "@/components/ui/button"
 import { t } from "@/lib/i18n"
-import { cn } from "@/lib/utils"
 import { closeIfPopup, usePopOut } from "./pop-out"
 
 /**
@@ -37,7 +36,6 @@ export function BackHeader({
   onBack: () => void
   children?: ReactNode
 }) {
-  const titleRef = useRef<HTMLHeadingElement>(null)
   const backAction = useContext(BackActionContext)
   const goBack = useEffectEvent(onBack)
   useEffect(() => {
@@ -48,40 +46,16 @@ export function BackHeader({
       if (backAction.current === action) backAction.current = null
     }
   }, [backAction])
-  useEffect(() => {
-    if (focusTitle) titleRef.current?.focus()
-  }, [focusTitle])
   return (
-    <div
-      className={cn(
-        // The arrow itself starts on the page's margin and the last icon lines up with those below.
-        "flex h-12 shrink-0 items-center gap-0.5 bg-background pr-4 pl-1",
-        bordered && "border-b border-border/70",
-      )}
+    <ViewHeader
+      title={title}
+      onBack={onBack}
+      focusTitle={focusTitle}
+      className={bordered ? "inset-shadow-[0_-1px_var(--border)]" : undefined}
     >
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className="mr-1 text-muted-foreground hover:text-foreground"
-        aria-label={t("popup.back")}
-        onClick={onBack}
-      >
-        <ChevronLeftIcon />
-      </Button>
-      {title ? (
-        <h1
-          ref={titleRef}
-          tabIndex={focusTitle ? -1 : undefined}
-          className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight outline-none"
-        >
-          {title}
-        </h1>
-      ) : (
-        <div className="flex-1" />
-      )}
       {children}
       <PopOutButton />
-    </div>
+    </ViewHeader>
   )
 }
 

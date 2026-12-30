@@ -142,7 +142,7 @@ it("discards an incomplete snapshot instead of resuming an outdated recording", 
     recording: true,
     entries: [entry(1)],
   })
-  await storage.removeItem("session:debug.extension-activity.0")
+  await storage.removeItem("session:extension-activity.0")
   await expect(new ActivityStore().load()).rejects.toThrow(
     "Missing activity log block",
   )

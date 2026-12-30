@@ -13,8 +13,8 @@ import { popupItemHandlers } from "./popup-items"
 afterEach(() => {
   vi.unstubAllGlobals()
   fakeBrowser.reset()
-  diagnostics?.setRecording(false)
-  diagnostics?.clear()
+  diagnostics.setRecording(false)
+  diagnostics.clear()
 })
 
 it("keeps each HTTP sync with its initiating request when Sync all joins an account already in flight", async () => {
@@ -38,7 +38,7 @@ it("keeps each HTTP sync with its initiating request when Sync all joins an acco
   vi.stubGlobal("fetch", request)
   const bitwarden = new BitwardenProvider(async () => testVaultCrypto)
   const providers = new Providers([bitwarden])
-  diagnostics?.setRecording(true)
+  diagnostics.setRecording(true)
   const single = bitwardenHandlers(bitwarden, providers)[
     "bitwarden.sync"
   ].handle({ accountId: slow.accountId }, { kind: "options", activityId: 101 })
@@ -58,31 +58,28 @@ it("keeps each HTTP sync with its initiating request when Sync all joins an acco
     expect(init.body).toBeUndefined()
     expect(new Headers(init.headers).has("parentId")).toBe(false)
   }
-  if (__KEYWARD_DEBUG__) {
-    const entries = diagnostics?.snapshot.entries.filter(
-      (entry) => entry.channel === "http",
-    )
-    expect(
-      entries
-        ?.map(({ operation, parentId }) => [operation, parentId])
-        .reverse(),
-    ).toStrictEqual([
-      ["vault.sync", 101],
-      ["vault.sync", 202],
-      ["vault.revisionDate", 202],
-      ["vault.revisionDate", 101],
-      ["vault.sync", undefined],
-      ["vault.revisionDate", undefined],
-    ])
-    expect(diagnostics?.snapshot.entries).toContainEqual(
-      expect.objectContaining({
-        operation: "sync.joined",
-        level: "DEBUG",
-        parentId: 202,
-      }),
-    )
-    expect(JSON.stringify(entries)).not.toMatch(
-      /example\.test|fixture|token|Ciphers/,
-    )
-  } else expect(diagnostics).toBeUndefined()
+
+  const entries = diagnostics.snapshot.entries.filter(
+    (entry) => entry.channel === "http",
+  )
+  expect(
+    entries?.map(({ operation, parentId }) => [operation, parentId]).reverse(),
+  ).toStrictEqual([
+    ["vault.sync", 101],
+    ["vault.sync", 202],
+    ["vault.revisionDate", 202],
+    ["vault.revisionDate", 101],
+    ["vault.sync", undefined],
+    ["vault.revisionDate", undefined],
+  ])
+  expect(diagnostics.snapshot.entries).toContainEqual(
+    expect.objectContaining({
+      operation: "sync.joined",
+      level: "DEBUG",
+      parentId: 202,
+    }),
+  )
+  expect(JSON.stringify(entries)).not.toMatch(
+    /example\.test|fixture|token|Ciphers/,
+  )
 })

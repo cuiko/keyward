@@ -1,5 +1,10 @@
 import { localActivity, type ProtocolDetails } from "./activity-details"
-import { ActivityLogger, type LogLevel } from "./activity-log"
+import {
+  ActivityLogger,
+  LOG_LEVELS,
+  type LogLevel,
+  logLevel,
+} from "./activity-log"
 import { utf8 } from "./bytes"
 import type { ErrorCode } from "./error-codes"
 import { isRecord } from "./guards"
@@ -162,11 +167,13 @@ export type ActivityCommand = "start" | "stop" | "clear" | { limitMb: number }
 export function isLogCapacity(value: unknown): value is number {
   return typeof value === "number" && LOG_CAPACITIES.includes(value)
 }
-export const ACTIVITY_PORT = "debug.extension-activity"
+export const ACTIVITY_PORT = "extension-activity"
 
-/** A bounded debug journal in the worker. Each completion updates its own row. */
+/** A bounded journal in the worker. Each completion updates its own row. */
 export class Diagnostics {
   private recording = false
+  private threshold: LogLevel = "DEBUG"
+  private until?: number
   private sequence = 0
   private dropped = 0
   private limitMb = DEFAULT_LOG_MB
@@ -182,13 +189,31 @@ export class Diagnostics {
   }
 
   get enabled() {
-    return this.recording
+    return (
+      this.recording && (this.until === undefined || Date.now() < this.until)
+    )
+  }
+
+  configure(level: LogLevel, until?: number) {
+    this.threshold = level
+    this.until = until
+  }
+
+  private accepts(entry: LogEntry) {
+    return (
+      LOG_LEVELS.indexOf(logLevel(entry)) >= LOG_LEVELS.indexOf(this.threshold)
+    )
   }
 
   get snapshot(): ActivitySnapshot {
     return {
-      recording: this.recording,
-      entries: Array.from(this.entries.values(), (row) => row.entry).reverse(),
+      recording: this.enabled,
+      entries: this.entries
+        .values()
+        .filter((row) => row.bytes > 0)
+        .map((row) => row.entry)
+        .toArray()
+        .reverse(),
       limitMb: this.limitMb,
       bytesUsed: this.bytesUsed,
       dropped: this.dropped,
@@ -236,8 +261,9 @@ export class Diagnostics {
     this.recording = recording
     if (!recording) {
       // A stop freezes the snapshot. The original operations continue unaffected.
-      for (const { entry } of this.entries.values()) {
-        if (entry.status === "pending")
+      for (const { entry, bytes } of this.entries.values()) {
+        if (!bytes) this.entries.delete(entry.id)
+        else if (entry.status === "pending")
           this.put({ ...entry, status: "stopped" })
       }
     }
@@ -272,7 +298,7 @@ export class Diagnostics {
     for (const [id, row] of this.entries) {
       this.entries.delete(id)
       this.bytesUsed -= row.bytes
-      this.dropped++
+      if (row.bytes) this.dropped++
       if (this.entries.size <= MAX_ENTRIES && this.bytesUsed <= limit) break
     }
   }
@@ -284,28 +310,41 @@ export class Diagnostics {
       id: ++this.sequence,
       startedAt: Date.now(),
     }
-    this.put(entry)
-    this.changed()
+    // Reserve start order until the outcome determines the level. Excluded requests
+    // never reach subscribers, storage or the log's byte budget.
+    if (this.accepts(entry)) {
+      this.put(entry)
+      this.changed()
+    } else if (status === "pending") {
+      this.entries.set(entry.id, { entry, bytes: 0 })
+      this.trim()
+    }
     return entry
   }
 
   event(activity: Activity) {
-    if (this.recording) this.append(activity, "event")
+    if (this.enabled) this.append(activity, "event")
   }
 
   begin(activity: Activity) {
-    if (!this.recording) return
+    if (!this.enabled) return
     const entry = this.append(activity, "pending")
     const start = performance.now()
     return {
       id: entry.id,
       finish: (outcome: Completion) => {
-        if (this.entries.get(entry.id)?.entry !== entry) return
-        this.put({
+        const row = this.entries.get(entry.id)
+        if (!this.enabled || row?.entry !== entry) return
+        const completed = {
           ...entry,
           ...outcome,
           durationMs: Math.round((performance.now() - start) * 100) / 100,
-        })
+        }
+        if (!row.bytes && !this.accepts(completed)) {
+          this.entries.delete(entry.id)
+          return
+        }
+        this.put(completed)
         this.changed()
       },
     }
@@ -334,7 +373,7 @@ export class Diagnostics {
     senderUrl?: string,
     frameId?: number,
   ) {
-    if (!this.recording) return
+    if (!this.enabled) return
     const page =
       source === "contentScript" ? localActivity.page(senderUrl) : undefined
     const params: ActivityStats = {
@@ -501,4 +540,4 @@ export function summarizeReply(
   return { result }
 }
 
-export const diagnostics = __KEYWARD_DEBUG__ ? new Diagnostics() : undefined
+export const diagnostics = /* @__PURE__ */ new Diagnostics()

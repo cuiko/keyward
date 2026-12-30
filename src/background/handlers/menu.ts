@@ -63,7 +63,7 @@ export function menuHandlers(providers: Providers) {
           page,
           part,
           alias,
-          __KEYWARD_DEBUG__ ? sender.activityId : undefined,
+          sender.activityId,
         )
       },
     },

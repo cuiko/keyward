@@ -9,6 +9,7 @@ import type { PasskeyPrompt } from "../passkey-prompt"
 import { takeRequestedView } from "../popup-window"
 import type { Providers } from "../providers"
 import { recentFills } from "../recent-fills"
+import { refreshFrames } from "../storage-access"
 import { configureToolbar } from "../toolbar-mode"
 import { namedVault } from "./capabilities"
 import { popupLoginHandlers } from "./popup-logins"
@@ -61,6 +62,7 @@ export function popupItemHandlers(
         if (mode !== "popup" && mode !== "sidePanel")
           throw new VaultError("Unknown toolbar mode", "invalidInput")
         await configureToolbar(mode)
+        void refreshFrames().catch(() => {})
         return null
       },
     },
@@ -110,7 +112,7 @@ export function popupItemHandlers(
       handle: ({ query, scope }, sender) => {
         const text = requireText(query, "query", MAX_SEARCH_LENGTH)
         const selected = optionalText(scope, "scope")
-        return __KEYWARD_DEBUG__ && sender.activityId !== undefined
+        return sender.activityId !== undefined
           ? providers.search(text, selected, sender.activityId)
           : providers.search(text, selected)
       },
@@ -154,9 +156,7 @@ export function popupItemHandlers(
     "popup.syncAll": {
       allow: popupOnly,
       handle: async (_request, sender) => {
-        await providers.syncAll(
-          __KEYWARD_DEBUG__ ? sender.activityId : undefined,
-        )
+        await providers.syncAll(sender.activityId)
         return null
       },
     },

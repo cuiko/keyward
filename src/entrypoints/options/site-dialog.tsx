@@ -138,9 +138,7 @@ export function SiteDialog({
       canSubmit={
         !invalid && Boolean(editor.sites.length || editor.draft.trim())
       }
-      submitLabel={
-        saved ? t("options.sites.dialog.save") : t("options.sites.dialog.add")
-      }
+      submitLabel={t("options.sites.dialog.save")}
       onClose={onClose}
       onSubmit={submit}
     >

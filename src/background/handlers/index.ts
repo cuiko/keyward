@@ -102,10 +102,10 @@ export function createPortHandlers({
     },
   }
 
+  if (activity) {
+    ports[ACTIVITY_PORT] = { allow: "options", connect: activity.connect }
+  }
   if (__KEYWARD_DEBUG__) {
-    if (activity) {
-      ports[ACTIVITY_PORT] = { allow: "options", connect: activity.connect }
-    }
     ports[HELPER_NOTIFICATIONS_PORT] = {
       allow: "options",
       connect(port) {

@@ -10,12 +10,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { currentLanguage } from "@/lib/i18n"
+import { JsonCode } from "../json-code"
 import { Segmented } from "../parts"
 import { downloadActivity } from "./activity-download"
 import { activityLabels } from "./activity-labels"
 import { ActivityPager, PAGE_SIZE } from "./activity-pager"
 import { type prepareReport, reportText } from "./activity-report"
-import { JsonCode } from "./request-json"
 
 type Report = ReturnType<typeof prepareReport>
 type Copy = (value: string) => Promise<void>

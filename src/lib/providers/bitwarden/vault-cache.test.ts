@@ -591,16 +591,12 @@ describe("VaultCache answering a page with no decrypted vault in memory", () => 
       exactMatches: 1,
       regexMatches: 1,
     }
-    expect(cold.result).toStrictEqual(
-      __KEYWARD_DEBUG__
-        ? {
-            ...counts,
-            cacheHit: false,
-            candidates: 9,
-            unreadable: 1,
-          }
-        : {},
-    )
+    expect(cold.result).toStrictEqual({
+      ...counts,
+      cacheHit: false,
+      candidates: 9,
+      unreadable: 1,
+    })
     const baseline = countingCrypto()
     const untraced = new BitwardenProvider(async () => baseline.vaultCrypto)
     expect(await untraced.logins(vaultId, page, { passive: true })).toEqual(
@@ -614,16 +610,12 @@ describe("VaultCache answering a page with no decrypted vault in memory", () => 
       matches,
     )
     expect(crypto.decrypted()).toBe(before)
-    expect(warm.result).toStrictEqual(
-      __KEYWARD_DEBUG__
-        ? {
-            ...counts,
-            cacheHit: true,
-            candidates: 8,
-            cachedUnreadable: 1,
-          }
-        : {},
-    )
+    expect(warm.result).toStrictEqual({
+      ...counts,
+      cacheHit: true,
+      candidates: 8,
+      cachedUnreadable: 1,
+    })
   })
 
   /** Twenty logins, each for a site of its own, and how many strings the whole vault decrypts. */

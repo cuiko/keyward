@@ -16,7 +16,7 @@ const { begin, finish } = vi.hoisted(() => {
     finish: complete,
   }
 })
-vi.mock("@/lib/diagnostics", () => ({ diagnostics: { begin } }))
+vi.mock("@/lib/diagnostics", () => ({ diagnostics: { enabled: true, begin } }))
 
 afterEach(() => {
   vi.useRealTimers()
@@ -33,10 +33,7 @@ it("reports only a fixed operation and HTTP outcome when debugging is enabled", 
     vi.fn(async () => Response.json({ name: "private-reply" })),
   )
   await api.updateFolder("private-token", "private-id", "private-name")
-  if (!__KEYWARD_DEBUG__) {
-    expect(begin).not.toHaveBeenCalled()
-    return
-  }
+
   expect(begin.mock.calls).toStrictEqual([
     [
       {
@@ -64,7 +61,7 @@ it("reports only a fixed operation and HTTP outcome when debugging is enabled", 
   ])
 })
 
-describe.runIf(__KEYWARD_DEBUG__)("HTTP diagnostics", () => {
+describe("HTTP diagnostics", () => {
   it("recognizes sync queries, organization creation and encoded IDs by method", async () => {
     vi.stubGlobal(
       "fetch",

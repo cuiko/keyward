@@ -134,16 +134,14 @@ export type {
   SignInOutcome,
 }
 
-const matchCounters = __KEYWARD_DEBUG__
-  ? ({
-      [MatchType.Domain]: "domainMatches",
-      [MatchType.Host]: "hostMatches",
-      [MatchType.StartsWith]: "prefixMatches",
-      [MatchType.Exact]: "exactMatches",
-      [MatchType.RegularExpression]: "regexMatches",
-      [MatchType.Never]: undefined,
-    } as const)
-  : undefined
+const matchCounters = {
+  [MatchType.Domain]: "domainMatches",
+  [MatchType.Host]: "hostMatches",
+  [MatchType.StartsWith]: "prefixMatches",
+  [MatchType.Exact]: "exactMatches",
+  [MatchType.RegularExpression]: "regexMatches",
+  [MatchType.Never]: undefined,
+} as const
 
 export interface AccountSummary {
   id: string
@@ -522,7 +520,7 @@ export class BitwardenProvider implements VaultProvider {
         defaultMatch,
         equivalentDomains: [...settings.equivalentDomains, ...vaultDomains],
       }
-      if (__KEYWARD_DEBUG__ && trace) {
+      if (trace) {
         options.onPortMismatch = () => {
           portMismatch = true
         }
@@ -530,13 +528,13 @@ export class BitwardenProvider implements VaultProvider {
         trace.result.equivalentGroups = options.equivalentDomains.length
       }
       return (uris) => {
-        if (__KEYWARD_DEBUG__) portMismatch = false
+        portMismatch = false
         const address = uris.find(({ uri, match }) =>
           uriMatches(uri, match, page, options),
         )
         if (!address) {
           // Count each missed login once. A later matching URI cancels an earlier port miss.
-          if (__KEYWARD_DEBUG__ && trace) {
+          if (trace) {
             const result = trace.result
             if (!uris.length)
               result.noAddresses = Number(result.noAddresses ?? 0) + 1
@@ -572,7 +570,7 @@ export class BitwardenProvider implements VaultProvider {
     page: URL,
     options?: ListOptions,
   ): Promise<LoginSummary[]> {
-    const trace = __KEYWARD_DEBUG__ ? options?.trace : undefined
+    const trace = options?.trace
     const matches = await this.cache.matchingLogins(
       accountIdOfVault(vaultId),
       options?.passive ?? false,
@@ -581,8 +579,8 @@ export class BitwardenProvider implements VaultProvider {
     )
     return matches.map(({ item, address }) => {
       // Count only the first matching address of each successfully read login.
-      if (__KEYWARD_DEBUG__ && trace && address.match !== null) {
-        const key = matchCounters?.[address.match]
+      if (trace && address.match !== null) {
+        const key = matchCounters[address.match]
         if (key) trace.result[key] = Number(trace.result[key] ?? 0) + 1
       }
       return summaryOf({

@@ -7,28 +7,60 @@ import {
   summarizeReply,
 } from "@/lib/diagnostics"
 import { isRecord } from "@/lib/guards"
-import type { RequestMiddleware } from "@/lib/messaging"
+import {
+  type LogSettings,
+  type LogSettingsApi,
+  logPreferences,
+  logSession,
+  recordingDeadline,
+} from "@/lib/log-settings"
+import type { Handlers, RequestMiddleware } from "@/lib/messaging"
 import { serialQueue } from "@/lib/serial-queue"
 import { ActivityStore } from "./activity-store"
 import { errorCode } from "./error-code"
 
-const PREFERENCES = "local:debug.activity-preferences"
+const PREFERENCES = "local:logging.preferences"
+const STOP_ALARM = "logging.stop"
+type LogChange = Partial<
+  Record<keyof LogSettingsApi["options.logging"]["payload"], unknown>
+> & {
+  recording?: boolean
+  expire?: boolean
+}
 
 /** A single worker owns the recording. Options pages may leave and return while reproducing a bug. */
 export class ActivityMonitor {
   private readonly pages = new Set<Browser.runtime.Port>()
   private readonly write = serialQueue()
+  private readonly configure = serialQueue()
   private readonly store = new ActivityStore()
   private previous = new Map<number, LogEntry>()
   private memoryOnly = false
   private preferencesError = false
+  private settings: LogSettings = {
+    ...logPreferences(null),
+    enabled: false,
+    recording: false,
+  }
+  private loaded = false
+  private initialized = false
   private readonly ready: Promise<void>
-  private readonly routing = Promise.withResolvers<void>()
   private timer?: ReturnType<typeof setTimeout>
 
   constructor(private readonly journal: Diagnostics) {
-    this.ready = this.restore().finally(this.routing.resolve)
+    this.ready = this.restore()
+      .catch(() => {
+        this.preferencesError = true
+      })
+      .finally(() => {
+        this.initialized = true
+      })
+    browser.alarms.onAlarm.addListener(({ name }) => {
+      if (name === STOP_ALARM)
+        void this.change({ expire: true }).catch(() => {})
+    })
     journal.subscribe(() => {
+      if (!this.loaded) return
       this.timer ??= setTimeout(
         () => this.publish(),
         this.pages.size ? 120 : 1000,
@@ -36,13 +68,19 @@ export class ActivityMonitor {
     })
   }
 
-  readonly middleware: RequestMiddleware = async (
+  // Once initialized, disabled logging adds no asynchronous step before a handler.
+  readonly middleware: RequestMiddleware = (request, next) => {
+    if (request.type === "options.logging") return next()
+    // A cold worker must open the side panel before the click's user activation expires.
+    if (!this.initialized && request.type !== "content.setSidePanel")
+      return this.ready.then(() => this.middleware(request, next))
+    return this.journal.enabled ? this.record(request, next) : next()
+  }
+
+  private readonly record: RequestMiddleware = async (
     { type, sender, fields },
     next,
   ) => {
-    // Stopped recordings can hydrate in parallel with the first popup request.
-    await this.routing.promise
-    if (!this.journal.enabled) return next()
     const span = this.journal.request(
       type,
       sender.kind,
@@ -73,32 +111,123 @@ export class ActivityMonitor {
   }
 
   private async restore() {
-    let recording: boolean | undefined
-    let limitMb: number | undefined
-    try {
-      const saved = await storage.getItem(PREFERENCES)
-      if (isRecord(saved)) {
-        if (typeof saved.recording === "boolean") recording = saved.recording
-        if (isLogCapacity(saved.limitMb)) limitMb = saved.limitMb
-      }
-    } catch {
-      this.preferencesError = true
-      recording = false
+    const session = await logSession.getValue()
+    const saved = session ?? (await storage.getItem(PREFERENCES))
+    const prefs = logPreferences(saved)
+    // Only an explicit "manual" opt-in can carry over to another browser session.
+    const enabled =
+      isRecord(saved) &&
+      saved.enabled === true &&
+      (!!session || prefs.stop === "manual")
+    const until = session?.until
+    const timed = prefs.stop === "15m" || prefs.stop === "1h"
+    const recording =
+      enabled &&
+      saved.recording === true &&
+      (!timed || (typeof until === "number" && until > Date.now()))
+    this.settings = {
+      ...prefs,
+      enabled,
+      recording,
+      until: recording ? until : undefined,
     }
-    if (recording === false) this.routing.resolve()
-    const previous = await this.store
-      .load(recording === undefined ? this.routing.resolve : undefined)
-      .catch(() => {
-        this.memoryOnly = true
-        return null
+    if (session?.recording && !recording)
+      await logSession.setValue(this.settings)
+    if (enabled) {
+      await this.load()
+      if (this.settings.until) await this.schedule()
+    }
+    this.apply()
+  }
+
+  private async load() {
+    if (this.loaded) return
+    this.loaded = true
+    const previous = await this.store.load().catch(() => {
+      this.memoryOnly = true
+      return null
+    })
+    if (previous) {
+      const { recording, level, until, limitMb } = this.settings
+      this.journal.configure(level, until)
+      this.journal.setLimit(limitMb)
+      this.journal.restore({ ...previous, recording })
+    }
+  }
+
+  private apply() {
+    const { level, limitMb, recording, until } = this.settings
+    this.journal.configure(level, until)
+    this.journal.setLimit(limitMb)
+    this.journal.setRecording(recording)
+  }
+
+  private async schedule() {
+    const { until } = this.settings
+    if (until !== undefined)
+      await browser.alarms.create(STOP_ALARM, { when: until })
+    else await browser.alarms.clear(STOP_ALARM)
+  }
+
+  readonly handlers = {
+    "options.logging": {
+      allow: ["options"],
+      handle: async (fields) => {
+        if (Object.keys(fields).length) {
+          const { enabled, level, limitMb, stop } = fields
+          await this.change({ enabled, level, limitMb, stop })
+        } else await this.ready
+        return this.settings
+      },
+    },
+  } satisfies Handlers<LogSettingsApi>
+
+  private change(action: LogChange) {
+    return this.configure(async () => {
+      await this.ready
+      const before = this.settings
+      if (action.expire && (!before.until || Date.now() < before.until)) return
+      if (!before.enabled && action.enabled !== true) return
+      const enabled =
+        typeof action.enabled === "boolean" ? action.enabled : before.enabled
+      const prefs = logPreferences({
+        level: action.level ?? before.level,
+        limitMb: action.limitMb ?? before.limitMb,
+        stop: action.stop ?? before.stop,
       })
-    if (limitMb) this.journal.setLimit(limitMb)
-    if (previous)
-      this.journal.restore({
-        ...previous,
-        recording: recording ?? previous.recording,
-      })
-    else this.journal.setRecording(recording ?? true)
+      const recording =
+        enabled &&
+        !action.expire &&
+        (action.recording ?? (!before.enabled || before.recording))
+      let until = before.until
+      if (!recording) until = undefined
+      else if (!before.recording || prefs.stop !== before.stop)
+        until = recordingDeadline(prefs.stop)
+      const next = { ...prefs, enabled, recording, until }
+      if (!recording) this.journal.setRecording(false)
+      if (enabled) await this.load()
+      try {
+        await storage.setItem(PREFERENCES, {
+          ...prefs,
+          enabled: enabled && prefs.stop === "manual",
+          recording: recording && prefs.stop === "manual",
+        })
+        await logSession.setValue(next)
+        this.preferencesError = false
+      } catch (error) {
+        this.preferencesError = true
+        this.publish()
+        throw error
+      }
+      this.settings = next
+      this.apply()
+      if (until !== before.until) await this.schedule()
+      if (!enabled) {
+        for (const port of this.pages) port.disconnect()
+        this.pages.clear()
+      }
+      this.publish()
+    })
   }
 
   private send(port: Browser.runtime.Port, snapshot: ActivityUpdate) {
@@ -109,20 +238,11 @@ export class ActivityMonitor {
     }
   }
 
-  private publish(savePreferences = false) {
+  private publish() {
     clearTimeout(this.timer)
     this.timer = undefined
     const snapshot = this.journal.snapshot
     void this.write(async () => {
-      if (savePreferences) {
-        const { recording, limitMb } = snapshot
-        try {
-          await storage.setItem(PREFERENCES, { recording, limitMb })
-          this.preferencesError = false
-        } catch {
-          this.preferencesError = true
-        }
-      }
       try {
         await this.store.save(snapshot)
         this.memoryOnly = false
@@ -154,6 +274,10 @@ export class ActivityMonitor {
     void this.ready.then(() =>
       this.write(async () => {
         if (!connected) return
+        if (!this.settings.enabled) {
+          port.disconnect()
+          return
+        }
         const snapshot = this.journal.snapshot
         if (!this.pages.size) {
           this.previous = new Map(
@@ -182,11 +306,17 @@ export class ActivityMonitor {
       )
         return
       void this.ready.then(() => {
-        if (!connected) return
-        if (isLogCapacity(limitMb)) this.journal.setLimit(limitMb)
-        else if (action === "clear") this.journal.clear()
-        else this.journal.setRecording(action === "start")
-        this.publish(action !== "clear")
+        if (!connected || !this.settings.enabled) return
+        if (action === "clear") {
+          this.journal.clear()
+          this.publish()
+          return
+        }
+        void this.change(
+          isLogCapacity(limitMb)
+            ? { limitMb }
+            : { recording: action === "start" },
+        ).catch(() => {})
       })
     }
     port.onMessage.addListener(receive)

@@ -94,7 +94,7 @@ export function popupSiteHandlers(providers: Providers) {
                       }),
                     }
                   : undefined,
-                __KEYWARD_DEBUG__ ? sender.activityId : undefined,
+                sender.activityId,
               ),
           page && tabId !== undefined && isPaused(tabId, page.hostname),
         ])

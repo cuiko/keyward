@@ -21,7 +21,7 @@ const operations = new Set([
   bitwarden.signOut bitwarden.submitSecondStep bitwarden.sync bitwarden.unlock
   bitwarden.unlockFromVault bitwarden.unlockWithPasskey config.changed content.closeMenu
   content.codeCandidate content.expectSubmission content.hasCodes content.init
-  content.loginChoice content.openMenu content.passkeyCancel content.passkeyCreate
+  content.loginChoice content.openMenu content.setSidePanel content.movePanelButton panel.changed content.passkeyCancel content.passkeyCreate
   content.passkeyGet content.ready content.submitted generator.copy generator.forwardedEmail
   generator.forwardingStatus generator.host generator.record generator.shown history.clear
   history.copy history.list menu.close menu.connect menu.emailSettings menu.fill
@@ -29,7 +29,7 @@ const operations = new Set([
   menu.registration menu.rememberRule menu.resize menu.signPasskey menu.state menu.usePasskey
   menu.viewLogin options.appleProtocol options.appleSession options.batchTransfer
   options.cancelAppleProtocol options.clearLoginChoices options.rankLogins
-  options.rememberRecent options.vaultFolders popup.addToCollection popup.allItems
+  options.rememberRecent options.toolbarMode options.vaultFolders popup.addToCollection popup.allItems
   popup.answerHttpAuth popup.answerPasskeyCreate popup.answerPasskeyGet
   popup.answerTypedHttpAuth popup.archiveItem popup.changePassword popup.checkBreach
   popup.clearClipboard popup.clearSearch popup.cloneItem popup.codeSetup popup.compareSite popup.copyPassword

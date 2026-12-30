@@ -107,10 +107,7 @@ export function bitwardenHandlers(
       handle: async ({ accountId }, sender) => {
         const account = await knownAccount(accountId)
         if (!account.unlocked) throw new VaultError("Locked", "locked")
-        await bitwarden.sync(
-          account.id,
-          __KEYWARD_DEBUG__ ? sender.activityId : undefined,
-        )
+        await bitwarden.sync(account.id, sender.activityId)
         return null
       },
     },

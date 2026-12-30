@@ -247,7 +247,7 @@ export class HelperPort {
   }
 
   post(message: HelperMessage): void {
-    if (!__KEYWARD_DEBUG__ || !diagnostics) {
+    if (!diagnostics.enabled) {
       this.send(message)
       return
     }
@@ -284,15 +284,14 @@ export class HelperPort {
     const { signal } = options
     const replyCmd = options.replyCmd ?? message.cmd
     const url =
-      __KEYWARD_DEBUG__ &&
       options.queryActivity &&
       message.cmd === Cmd.GetLoginNamesForUrl &&
       typeof message.url === "string" &&
       isHostName(message.url)
         ? localActivity.host(message.url)
         : undefined
-    const span = __KEYWARD_DEBUG__
-      ? diagnostics?.begin({
+    const span = diagnostics.enabled
+      ? diagnostics.begin({
           ...appleOperation(message.cmd, "background"),
           replyCmd,
           ...(options.parentId !== undefined && { parentId: options.parentId }),
@@ -307,8 +306,7 @@ export class HelperPort {
         })
       : undefined
     if (signal?.aborted) {
-      if (__KEYWARD_DEBUG__)
-        span?.finish({ status: "cancelled", error: "cancelled" })
+      span?.finish({ status: "cancelled", error: "cancelled" })
       return Promise.reject(signal.reason)
     }
     const newestOnly = Boolean(options.newestOnly)
@@ -330,7 +328,7 @@ export class HelperPort {
         reject,
         timer: undefined,
       }
-      if (__KEYWARD_DEBUG__ && span) {
+      if (span) {
         const query = options.queryActivity
         waiter.resolve = (reply) => {
           if (query) {
@@ -392,8 +390,8 @@ export class HelperPort {
   private dispatch(message: HelperMessage): void {
     // Never satisfy a pending query with a push event, even if replyCmd was overridden.
     if (isHelperNotification(message.cmd)) {
-      if (__KEYWARD_DEBUG__)
-        diagnostics?.event(appleOperation(message.cmd, "helper"))
+      if (diagnostics.enabled)
+        diagnostics.event(appleOperation(message.cmd, "helper"))
       this.listeners.onNotification(message.cmd)
       return
     }

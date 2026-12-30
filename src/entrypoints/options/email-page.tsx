@@ -29,7 +29,7 @@ import {
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { ServiceSettings } from "./forwarding-options"
-import { Card, PageHeader, Section } from "./parts"
+import { Option, OptionGroup, PageHeader, SwitchOption } from "./parts"
 
 /** One way to make an address. Its name unfolds its settings, and a switch offers it on sign-up. */
 function MethodRow({
@@ -52,10 +52,10 @@ function MethodRow({
     <Collapsible
       open={open}
       onOpenChange={onOpenChange}
-      className="border-t first:border-t-0"
+      className="first:mt-1.5"
     >
-      <div className="flex items-center gap-3 px-5 py-2">
-        <CollapsibleTrigger className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md text-left text-sm font-medium outline-none hover:text-brand-ink focus-visible:ring-2 focus-visible:ring-ring">
+      <div className="flex items-center gap-3">
+        <CollapsibleTrigger className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-md text-left text-sm font-medium outline-none hover:text-brand-ink focus-visible:ring-2 focus-visible:ring-ring aria-expanded:text-brand-ink">
           <ChevronRightIcon
             className={cn(
               "size-4 shrink-0 text-muted-foreground transition-transform",
@@ -74,7 +74,7 @@ function MethodRow({
       </div>
       {/* Mounted while folded, so the saved settings are there as it unfolds. Lined up with the name. */}
       <CollapsibleContent keepMounted>
-        <div className="px-5 pb-3 [--option-label:--spacing(24)] sm:pl-11 sm:[--option-label:--spacing(40)]">
+        <div className="pb-3 [--option-label:--spacing(28)] @min-[400px]/settings:pl-6 @min-[500px]/settings:[--option-label:--spacing(32)]">
           {children}
         </div>
       </CollapsibleContent>
@@ -168,47 +168,51 @@ export function EmailPage() {
   return (
     <>
       <PageHeader title={t("options.email.title")} />
-      {enabled.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label htmlFor="alias-default" className="text-sm font-medium">
-            {t("options.email.method")}
-          </label>
-          <ChoiceSelect<AliasMethod | "word">
-            id="alias-default"
-            className="w-64 max-w-full"
-            label={t("options.email.method")}
-            value={first ?? "word"}
-            names={[
-              ...enabled.map((method) => [method, aliasName(method)] as const),
-              ["word", t("options.email.word")],
-            ]}
-            onChange={prefer}
-          />
-        </div>
+      <OptionGroup title={t("options.email.forwarded")}>
+        {FORWARDING_SERVICES.map(row)}
+      </OptionGroup>
+      <OptionGroup title={t("options.email.localMethods")}>
+        {row("plusEmail")}
+        {row("catchAll")}
+      </OptionGroup>
+      {(enabled.length > 0 || choices.rememberSiteAlias) && (
+        <OptionGroup title={t("options.email.preferences")}>
+          {enabled.length > 0 && (
+            <Option
+              name={
+                <label htmlFor="alias-default">
+                  {t("options.email.method")}
+                </label>
+              }
+            >
+              <ChoiceSelect<AliasMethod | "word">
+                id="alias-default"
+                className="w-64 @max-[420px]/settings:w-full"
+                label={t("options.email.method")}
+                value={first ?? "word"}
+                names={[
+                  ...enabled.map(
+                    (method) => [method, aliasName(method)] as const,
+                  ),
+                  ["word", t("options.email.word")],
+                ]}
+                onChange={prefer}
+              />
+            </Option>
+          )}
+          {(enabled.length > 1 || choices.rememberSiteAlias) && (
+            <SwitchOption
+              name={t("assist.rememberAlias")}
+              checked={!!choices.rememberSiteAlias}
+              onCheckedChange={(rememberSiteAlias) => {
+                save({ rememberSiteAlias })
+                if (!rememberSiteAlias)
+                  void aliasHistory.removeValue().catch(notifyError)
+              }}
+            />
+          )}
+        </OptionGroup>
       )}
-      {(enabled.length > 1 || choices.rememberSiteAlias) && (
-        <div className="flex items-center justify-between gap-3 text-sm">
-          {t("assist.rememberAlias")}
-          <Switch
-            aria-label={t("assist.rememberAlias")}
-            checked={!!choices.rememberSiteAlias}
-            onCheckedChange={(rememberSiteAlias) => {
-              save({ rememberSiteAlias })
-              if (!rememberSiteAlias)
-                void aliasHistory.removeValue().catch(notifyError)
-            }}
-          />
-        </div>
-      )}
-      <Section title={t("options.email.forwarded")}>
-        <Card>{FORWARDING_SERVICES.map(row)}</Card>
-      </Section>
-      <Section title={t("options.email.localMethods")}>
-        <Card>
-          {row("plusEmail")}
-          {row("catchAll")}
-        </Card>
-      </Section>
     </>
   )
 }

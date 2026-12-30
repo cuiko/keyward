@@ -11,7 +11,7 @@ import {
   siteDomainOf,
 } from "@/lib/site"
 import { DomainChips, useDomainChips } from "./domain-chips"
-import { Card, moveFocusOffRow } from "./parts"
+import { moveFocusOffRow } from "./parts"
 import { DomainChipContent, PatternInput } from "./pattern-input"
 
 function parseDomainEntry(raw: string, regexMode: boolean): string | null {
@@ -28,25 +28,17 @@ function parseDomainEntry(raw: string, regexMode: boolean): string | null {
   return host ? siteDomainOf(host) : null
 }
 
-function parseDomainTokens(raw: string): {
-  domains: string[]
-  hasInvalid: boolean
-} {
-  const parts = raw
-    .split(/[\s,，、;；]+/)
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-  const domains: string[] = []
-  let hasInvalid = false
-  for (const part of parts) {
-    const parsed = parseDomainEntry(part, false)
-    if (!parsed) {
-      hasInvalid = true
-      continue
-    }
-    if (!domains.includes(parsed)) domains.push(parsed)
+function parseDraft(raw: string, regex: boolean) {
+  const tokens = regex ? [raw.trim()] : raw.split(/[\s,，、;；]+/)
+  const domains = new Set<string>()
+  const rejected: string[] = []
+  for (const token of tokens) {
+    if (!token) continue
+    const domain = parseDomainEntry(token, regex)
+    if (domain) domains.add(domain)
+    else rejected.push(token)
   }
-  return { domains, hasInvalid }
+  return { domains: [...domains], rejected: rejected.join(" ") }
 }
 
 function canSaveDomainGroup(entries: readonly string[]): boolean {
@@ -62,69 +54,15 @@ function displayLabelOf(entry: string): string {
   return parseRegexDomainEntry(entry) ?? entry
 }
 
-/**
- * What adding typed text to a group gives: the group's entries after it, the message to show, and
- * whether the typed text is used up. A regex is added whole; other text may name several domains.
- */
-interface Addition {
-  domains: string[]
-  feedback: string | null
-  clearsDraft: boolean
-}
-
-function duplicateAddition(domains: string[], duplicate: string): Addition {
-  return {
-    domains,
-    feedback: t("options.sites.domainDialog.duplicate", {
-      domain: displayLabelOf(duplicate),
-    }),
-    clearsDraft: true,
-  }
-}
-
-function regexAddition(text: string, current: string[]): Addition {
-  const parsed = parseDomainEntry(text, true)
-  if (!parsed)
-    return {
-      domains: current,
-      feedback: t("options.sites.ruleDialog.invalidRegex"),
-      clearsDraft: false,
-    }
-  if (current.includes(parsed)) return duplicateAddition(current, parsed)
-  return { domains: [...current, parsed], feedback: null, clearsDraft: true }
-}
-
-function domainsAddition(text: string, current: string[]): Addition {
-  const parsed = parseDomainTokens(text)
-  if (parsed.domains.length === 0)
-    return {
-      domains: current,
-      feedback: t("options.sites.domainDialog.invalid"),
-      clearsDraft: false,
-    }
-  const added = parsed.domains.filter((domain) => !current.includes(domain))
-  if (added.length === 0)
-    return duplicateAddition(current, parsed.domains[0] ?? text)
-  return {
-    domains: [...current, ...added],
-    feedback: parsed.hasInvalid
-      ? t("options.sites.domainDialog.invalid")
-      : null,
-    clearsDraft: true,
-  }
-}
-
 /** Inline editor for one equivalent-domain group: click any chip to edit it in place. */
 function InlineGroupEditor({
   initialDomains,
   initialChipIndex,
-  isNew,
   onSave,
   onCancel,
 }: {
   initialDomains: string[]
   initialChipIndex: number | null
-  isNew: boolean
   onSave: (group: string[]) => void
   onCancel: () => void
 }) {
@@ -139,43 +77,51 @@ function InlineGroupEditor({
   const [addRegex, setAddRegex] = useState(false)
   const [feedback, setFeedback] = useState<string | null>(null)
 
-  const commitAddDraft = (raw: string, currentDomains = domains): string[] => {
-    const trimmed = raw.trim()
-    if (!trimmed) return currentDomains
-    const addition = addRegex
-      ? regexAddition(trimmed, currentDomains)
-      : domainsAddition(trimmed, currentDomains)
-    if (addition.domains !== currentDomains) setDomains(addition.domains)
-    if (addition.clearsDraft) setAddDraft("")
-    setFeedback(addition.feedback)
-    return addition.domains
+  const pending = parseDraft(addDraft, addRegex)
+  const preview = [...new Set([...chips.preview, ...pending.domains])]
+
+  function commitDraft(raw: string, current = domains) {
+    const { domains: typed, rejected } = parseDraft(raw, addRegex)
+    const next = [...new Set([...current, ...typed])]
+    setDomains(next)
+    setAddDraft(rejected)
+    chips.input.current?.focus()
+    if (rejected) {
+      setFeedback(
+        t(
+          addRegex
+            ? "options.sites.ruleDialog.invalidRegex"
+            : "options.sites.domainDialog.invalid",
+        ),
+      )
+      return null
+    }
+    if (typed[0] && next.length === current.length) {
+      setFeedback(
+        t("options.sites.domainDialog.duplicate", {
+          domain: displayLabelOf(typed[0]),
+        }),
+      )
+      return null
+    }
+    setFeedback(null)
+    return next
   }
 
-  const pendingAdd = (() => {
-    const trimmed = addDraft.trim()
-    if (!trimmed) return []
-    if (addRegex) {
-      const parsed = parseDomainEntry(trimmed, true)
-      return parsed ? [parsed] : []
-    }
-    return parseDomainTokens(trimmed).domains
-  })()
-  const previewDomains = [...new Set([...chips.preview, ...pendingAdd])]
-  const savable = canSaveDomainGroup(previewDomains)
-
-  const handleSave = () => {
-    const afterChip = chips.commit()
-    if (afterChip === null) return
-    const finalDomains = commitAddDraft(addDraft, afterChip)
-    if (!canSaveDomainGroup(finalDomains)) {
+  function handleSave() {
+    const current = chips.commit()
+    if (!current) return
+    const group = commitDraft(addDraft, current)
+    if (!group) return
+    if (!canSaveDomainGroup(group)) {
       setFeedback(t("options.sites.domainDialog.needTwo"))
       return
     }
-    onSave(finalDomains)
+    onSave(group)
   }
 
   return (
-    <div className="flex flex-col gap-3 border-t bg-muted/20 px-5 py-3 first:border-t-0">
+    <div className="flex flex-col gap-3 py-4">
       <DomainChips chips={chips} />
       <div className="flex gap-2">
         <PatternInput
@@ -189,7 +135,7 @@ function InlineGroupEditor({
           onChange={(event) => {
             const next = event.target.value
             if (!addRegex && /[,，、\n]/.test(next)) {
-              commitAddDraft(next)
+              commitDraft(next)
               return
             }
             setAddDraft(next)
@@ -199,12 +145,16 @@ function InlineGroupEditor({
             if (event.nativeEvent.isComposing) return
             if (event.key === "Enter" && addDraft.trim()) {
               event.preventDefault()
-              commitAddDraft(addDraft)
+              commitDraft(addDraft)
             } else if (event.key === "Escape") {
               event.preventDefault()
-              onCancel()
+              if (addDraft) {
+                setAddDraft("")
+                setFeedback(null)
+              } else onCancel()
             }
           }}
+          aria-label={t("options.sites.domains.title")}
           placeholder={
             addRegex
               ? t("options.sites.ruleDialog.regexPlaceholder")
@@ -217,28 +167,33 @@ function InlineGroupEditor({
           type="button"
           variant="outline"
           disabled={!addDraft.trim()}
-          onClick={() => commitAddDraft(addDraft)}
+          onClick={() => commitDraft(addDraft)}
         >
           <PlusIcon />
-          {t("options.sites.domainDialog.addDomain")}
+          {t("options.sites.dialog.addToList")}
         </Button>
       </div>
 
-      <div className="flex items-center justify-between gap-3">
-        <p className="min-w-0 text-xs text-destructive">{feedback ?? ""}</p>
-        <div className="flex shrink-0 gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {feedback && (
+          <p
+            role="alert"
+            className="min-w-0 text-xs text-destructive [overflow-wrap:anywhere]"
+          >
+            {feedback}
+          </p>
+        )}
+        <div className="ml-auto flex shrink-0 gap-2">
           <Button type="button" variant="outline" size="sm" onClick={onCancel}>
             {t("options.sites.dialog.cancel")}
           </Button>
           <Button
             type="button"
             size="sm"
-            disabled={!savable}
+            disabled={!canSaveDomainGroup(preview)}
             onClick={handleSave}
           >
-            {isNew
-              ? t("options.sites.dialog.add")
-              : t("options.sites.dialog.save")}
+            {t("options.sites.domainDialog.save")}
           </Button>
         </div>
       </div>
@@ -257,8 +212,7 @@ export function groupKey(group: readonly string[]): string {
   return group.join("\n")
 }
 
-/** Card listing equivalent domain groups with inline editing for rows and individual domain chips. */
-export function EquivalentDomainsCard({
+export function EquivalentDomains({
   groups,
   editing,
   onStartEdit,
@@ -284,9 +238,9 @@ export function EquivalentDomainsCard({
   }
 
   return (
-    <Card>
+    <div className="divide-y">
       {groups.length === 0 && editing?.target !== "new" && (
-        <p className="px-5 py-3 text-sm text-muted-foreground">
+        <p className="py-3 text-sm text-muted-foreground">
           {t("options.sites.domains.empty")}
         </p>
       )}
@@ -298,17 +252,17 @@ export function EquivalentDomainsCard({
               key={`edit-${key}`}
               initialDomains={group}
               initialChipIndex={editing.chipIndex}
-              isNew={false}
               onSave={(next) => saveGroup(key, next)}
               onCancel={onCloseEdit}
             />
           )
         }
         return (
-          <div
+          <fieldset
             key={key}
             data-domain-group
-            className="flex items-center justify-between gap-3 border-t py-3 pr-3.5 pl-5 first:border-t-0"
+            disabled={!!editing}
+            className="flex min-w-0 items-center justify-between gap-3 py-3 disabled:opacity-60"
           >
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               {group.map((domain, chipIndex) => (
@@ -317,7 +271,7 @@ export function EquivalentDomainsCard({
                   type="button"
                   title={t("options.sites.domains.editChip")}
                   onClick={() => onStartEdit({ target: key, chipIndex })}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-xs font-medium transition-colors hover:border-border hover:bg-muted"
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-muted/60 px-2 py-1 text-left text-sm font-medium [overflow-wrap:anywhere] hover:bg-muted hover:text-brand-ink"
                 >
                   <DomainChipContent entry={domain} />
                 </button>
@@ -350,18 +304,17 @@ export function EquivalentDomainsCard({
                 <Trash2Icon />
               </Button>
             </div>
-          </div>
+          </fieldset>
         )
       })}
       {editing?.target === "new" && (
         <InlineGroupEditor
           initialDomains={[]}
           initialChipIndex={null}
-          isNew
           onSave={(next) => saveGroup("new", next)}
           onCancel={onCloseEdit}
         />
       )}
-    </Card>
+    </div>
   )
 }

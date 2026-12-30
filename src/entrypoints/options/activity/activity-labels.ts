@@ -9,14 +9,11 @@ const en = {
   disconnected: "Log disconnected",
   reconnect: "Reconnect",
   title: "Activity log",
+  privacyTitle: "Log privacy",
   privacy:
     "Copies and downloads hide sites, usernames and searches. Passwords, codes and tokens stay masked.",
   empty: "No activity recorded",
-  instruction:
-    "Start recording, then open the extension on the site. Return here to inspect or download the log.",
   waiting: "Waiting for activity",
-  waitingHint:
-    "Reproduce the issue in another tab. Logging continues when you leave this page.",
   search: "Filter activity",
   placeholder: "Search methods, sites, fields or values",
   channel: "Channel",
@@ -60,8 +57,7 @@ const en = {
   settings: "Log settings",
   preferencesError:
     "Couldn’t save or load log settings. Check them after restarting.",
-  retention:
-    "The log lasts for this browser session. Recording and size preferences are saved on this device.",
+  retention: "Log entries expire when the browser session ends.",
   limit: "Size limit",
   usage: "Current usage",
   defaultLimit: "default",
@@ -101,13 +97,11 @@ const zh: typeof en = {
   disconnected: "日志连接已断开",
   reconnect: "重新连接",
   title: "活动日志",
+  privacyTitle: "日志隐私",
   privacy:
     "本次会话可见站点、用户名和搜索词，复制和下载时自动脱敏。密码、验证码和令牌始终隐藏。",
   empty: "还没有日志",
-  instruction:
-    "点击「开始记录」，回到目标网站并打开插件。复现问题后返回这里查看或下载日志。",
   waiting: "等待插件活动",
-  waitingHint: "现在可以切换到其他标签页复现问题。离开本页后会继续记录。",
   search: "筛选日志",
   placeholder: "搜索方法、域名、字段名或值",
   channel: "通道",
@@ -150,7 +144,7 @@ const zh: typeof en = {
   worker: "后台",
   settings: "日志设置",
   preferencesError: "无法读写日志设置，请在重启后检查设置。",
-  retention: "日志只保留到本次浏览器会话结束。记录开关和容量设置会保存在本机。",
+  retention: "日志只保留到本次浏览器会话结束。",
   limit: "容量上限",
   usage: "当前占用",
   defaultLimit: "默认",

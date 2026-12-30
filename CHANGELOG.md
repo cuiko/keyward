@@ -1,5 +1,19 @@
 # Keyward changelog
 
+## [1.15.0](https://github.com/vika2603/keyward/releases/tag/v1.15.0) · 2026-12-30
+
+### Side panel and settings
+
+- In side panel mode, click the arrow at the edge of a website to open or close Keyward. Drag it up or down to move it. You can turn it off in General settings. The arrow appears on browsers that support both actions and report panel changes.
+- Open Settings directly from the gear. In the side panel, the expand button opens the current section in a new tab and closes the panel on supported browsers.
+- Drag the settings divider to adjust the navigation width. Section icons stay in place when you collapse or expand the labels. Narrow windows show the same sections across the top.
+- Vaults, email aliases and site rules now share a simpler layout. In domain groups, **Add to list** edits the draft and **Save group** saves it.
+
+### Local diagnostic logs
+
+- Turn on **General → Enable logging** to investigate an issue. Logging is off by default. Choose a log level, size limit and when to stop recording.
+- Search requests and results, inspect related operations, or download a redacted report. Keyward never uploads logs. The local view can show site addresses, usernames and search terms.
+
 ## [1.14.0](https://github.com/vika2603/keyward/releases/tag/v1.14.0) · 2026-12-29
 
 ### Side panel

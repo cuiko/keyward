@@ -70,7 +70,7 @@ function sendToPage<K extends ContentMethod>(
     target === null
       ? browser.tabs.sendMessage(tabId, envelope)
       : browser.tabs.sendMessage(tabId, envelope, target)
-  if (__KEYWARD_DEBUG__ && diagnostics?.enabled) {
+  if (diagnostics.enabled) {
     const destination = target && "frameId" in target ? "frame" : "document"
     const origin =
       "origin" in message && typeof message.origin === "string"

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   activityReport,
   activityText,
-} from "@/entrypoints/options/debug/activity-report"
+} from "@/entrypoints/options/activity/activity-report"
 import {
   Diagnostics,
   MAX_ENTRIES,
@@ -17,6 +17,66 @@ const activity = {
 } as const
 
 describe("Diagnostics", () => {
+  it.each([
+    ["DEBUG", ["error", "warning", "ok", "passive", "debug"]],
+    ["INFO", ["error", "warning", "ok"]],
+    ["WARN", ["error", "warning"]],
+    ["ERROR", ["error"]],
+  ] as const)(
+    "admits only %s and higher at the point of collection",
+    (level, expected) => {
+      const journal = new Diagnostics()
+      journal.configure(level)
+      journal.setRecording(true)
+      journal.event({ ...activity, operation: "debug", level: "DEBUG" })
+      journal
+        .begin({ ...activity, operation: "passive", params: { passive: true } })
+        ?.finish({ status: "ok" })
+      const ok = journal.begin({ ...activity, operation: "ok" })
+      const warning = journal.begin({ ...activity, operation: "warning" })
+      const failed = journal.begin({
+        ...activity,
+        operation: "error",
+        params: { passive: true },
+      })
+      if (level !== "DEBUG") expect(journal.snapshot.entries).toEqual([])
+      failed?.finish({ status: "error", error: "network" })
+      warning?.finish({ status: "ok", result: { invalidEntries: 1 } })
+      ok?.finish({ status: "ok" })
+      expect(journal.snapshot.entries.map((row) => row.operation)).toEqual(
+        expected,
+      )
+      expect(journal.snapshot.bytesUsed).toBe(
+        journal.snapshot.entries.reduce(
+          (sum, row) =>
+            sum + new TextEncoder().encode(JSON.stringify(row)).length,
+          0,
+        ),
+      )
+    },
+  )
+
+  it("discards an unfinished request below the threshold on stop, clear or deadline", () => {
+    const journal = new Diagnostics()
+    journal.configure("WARN")
+    journal.setRecording(true)
+    const a = journal.begin(activity)
+    journal.setRecording(false)
+    journal.setRecording(true)
+    const b = journal.begin(activity)
+    journal.clear()
+    a?.finish({ status: "error" })
+    b?.finish({ status: "error" })
+    const c = journal.begin(activity)
+    journal.configure("WARN", Date.now() - 1)
+    c?.finish({ status: "error" })
+    expect(journal.snapshot).toMatchObject({
+      recording: false,
+      entries: [],
+      bytesUsed: 0,
+    })
+  })
+
   it("starts disabled and lets operations run without keeping a trace", async () => {
     const journal = new Diagnostics()
     expect(journal.begin(activity)).toBeUndefined()

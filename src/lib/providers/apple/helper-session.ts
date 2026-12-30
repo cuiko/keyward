@@ -354,7 +354,7 @@ export class HelperSession {
     let reply: HelperMessage
     const wait: RequestOptions = { ...options, tagged: true }
     try {
-      if (__KEYWARD_DEBUG__ && diagnostics?.enabled) {
+      if (diagnostics.enabled) {
         wait.stats = queryStats(request, body)
         wait.queryActivity = {}
       }
@@ -368,12 +368,12 @@ export class HelperSession {
     try {
       decoded = await session.open(payloadOf(reply).SMSG)
     } catch {
-      if (__KEYWARD_DEBUG__) wait.queryActivity?.finish?.()
+      wait.queryActivity?.finish?.()
       if (this.session === session)
         this.dropSession("The helper no longer accepts this session")
       throw new VaultError("Apple Passwords needs pairing", "locked")
     }
-    if (__KEYWARD_DEBUG__ && wait.queryActivity?.finish) {
+    if (wait.queryActivity?.finish) {
       const status =
         typeof decoded.STATUS === "number" ? decoded.STATUS : undefined
       const listing =

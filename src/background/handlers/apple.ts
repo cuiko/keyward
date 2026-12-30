@@ -34,7 +34,7 @@ export function appleHandlers(apple: AppleProvider) {
         const { vaults } = siteSettingsFor(await getSettings(), page.hostname)
         if (vaults && !vaults.includes(APPLE_VAULT_ID)) return []
         const options =
-          __KEYWARD_DEBUG__ && sender.activityId !== undefined
+          sender.activityId !== undefined
             ? { trace: { id: sender.activityId, result: {} } }
             : undefined
         return apple.api.listCodes(page, [], options)

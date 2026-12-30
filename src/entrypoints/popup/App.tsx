@@ -4,7 +4,6 @@ import {
   useReducer,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react"
 import { flushSync } from "react-dom"
 import {
@@ -17,6 +16,7 @@ import { useAppearance } from "@/components/keyward/appearance"
 import { notifyError } from "@/components/keyward/notify"
 import { hasOpenPopupLayer } from "@/components/keyward/open-layer"
 import { Toaster } from "@/components/ui/toast"
+import { useWindowWidth } from "@/hooks/use-window-width"
 import { t } from "@/lib/i18n"
 import { onVaultLock } from "@/lib/popup-session"
 import type { Settings } from "@/lib/settings"
@@ -256,15 +256,10 @@ function CurrentView({
   }
 }
 
-function watchPanelWidth(change: () => void) {
-  window.addEventListener("resize", change)
-  return () => window.removeEventListener("resize", change)
-}
-
 /** Keep the list mounted while switching items. Forms retain their own uninterrupted view. */
 function PanelViews(props: ComponentProps<typeof CurrentView>) {
   const { view, onNavigate, listPlace } = props
-  const width = useSyncExternalStore(watchPanelWidth, () => window.innerWidth)
+  const width = useWindowWidth()
   const wide = width >= 760
   const detail =
     view.name === "note" ||

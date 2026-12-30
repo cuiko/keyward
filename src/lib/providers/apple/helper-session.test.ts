@@ -208,10 +208,10 @@ describe("HelperSession raw requests", () => {
     onTestFinished,
   }) => {
     const { helper, port } = sessionWithFakeHelper()
-    diagnostics?.setRecording(true)
+    diagnostics.setRecording(true)
     onTestFinished(() => {
-      diagnostics?.setRecording(false)
-      diagnostics?.clear()
+      diagnostics.setRecording(false)
+      diagnostics.clear()
     })
     await helper.setEnabled(true)
     Object.assign(helper, {
@@ -240,10 +240,10 @@ describe("HelperSession raw requests", () => {
       {
         ...options,
         tagged: true,
-        ...(__KEYWARD_DEBUG__ && {
+        ...{
           queryActivity: {},
           stats: { action: 5, hasUsername: true, hasUrl: true, frames: 2 },
-        }),
+        },
       },
     )
     await helper.exchange(
@@ -256,10 +256,10 @@ describe("HelperSession raw requests", () => {
       {
         ...options,
         tagged: true,
-        ...(__KEYWARD_DEBUG__ && {
+        ...{
           queryActivity: {},
           stats: { hasUsername: false, hasUrl: false },
-        }),
+        },
       },
     )
   })

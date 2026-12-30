@@ -11,11 +11,13 @@ import type {
 import type { FieldRules } from "@/lib/password-rules"
 import type { FillField } from "@/lib/providers/types"
 import type { MenuTrigger } from "@/lib/settings"
+import type { PanelState } from "@/lib/side-panel"
 
 /** What a field takes: a login, or a one-time code from an authenticator. */
 export type FieldKind = "login" | "code"
 
 export interface ContentConfig {
+  panelButton?: PanelState & { offset: number }
   loginHintPosition?: HintPosition
   loginHint?: MethodHint
   fieldRoles?: FieldRule[]
@@ -54,6 +56,7 @@ type Notice<Fields = unknown> = Command<undefined, Fields>
 type ContentProtocol = {
   /** Fetch this frame's new configuration without sharing the changed storage values. */
   "config.changed": Notice
+  "panel.changed": Notice<PanelState>
   fill: Command<
     boolean,
     {
@@ -169,6 +172,8 @@ export interface FieldInfo {
 export type ContentApi = {
   "content.loginChoice": { payload: { method: LoginMethod }; result: null }
   "content.init": { payload: null; result: ContentConfig }
+  "content.setSidePanel": { payload: { expanded: boolean }; result: null }
+  "content.movePanelButton": { payload: { offset: number }; result: null }
   /** What is under the pointer: a link's URI or a picture as a PNG; empty when it is neither. */
   "content.codeCandidate": {
     payload: { uri?: string; image?: string }

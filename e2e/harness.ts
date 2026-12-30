@@ -206,6 +206,8 @@ export async function restartWorker(
   extension: ExtensionHarness,
   page: Page,
   worker: Worker,
+  wake: () => Promise<unknown> = () =>
+    page.reload({ waitUntil: "networkidle" }),
 ) {
   const session = await extension.context.newCDPSession(page)
   const previous = await worker.evaluate(() => {
@@ -222,7 +224,7 @@ export async function restartWorker(
     await session.detach()
   }
 
-  await page.reload({ waitUntil: "networkidle" })
+  await wake()
   const current = extension.context
     .serviceWorkers()
     .find((each) => each.url() === worker.url())

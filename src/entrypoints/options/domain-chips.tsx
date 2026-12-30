@@ -132,7 +132,7 @@ export function DomainChips({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                aria-label={t("options.sites.dialog.save")}
+                aria-label={t("options.sites.dialog.applyEdit")}
                 onClick={() => finish(true)}
               >
                 <CheckIcon />
@@ -141,7 +141,7 @@ export function DomainChips({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                aria-label={t("options.sites.dialog.cancel")}
+                aria-label={t("options.sites.dialog.cancelEdit")}
                 onClick={() => finish(false)}
               >
                 <XIcon />

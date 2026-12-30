@@ -1,4 +1,4 @@
-import type { Page } from "playwright-core"
+import type { Locator, Page } from "playwright-core"
 import { expect, it } from "vitest"
 import {
   type ChromeStorageGlobal,
@@ -58,7 +58,7 @@ function panelState(observer: Page) {
     const root = document.documentElement
     const options = document.querySelector("iframe")?.contentDocument
     return {
-      settings: !!options?.querySelector("nav [role=combobox]"),
+      settings: !!options?.querySelector("nav a[aria-current=page]"),
       siteFilter: options?.querySelector<HTMLInputElement>("main input")?.value,
       rows: [...document.querySelectorAll<HTMLElement>("[data-row]")].map(
         (r) => r.textContent,
@@ -209,10 +209,12 @@ it("keeps the selected toolbar action across a worker restart and switches back 
   await expect.poll(() => popup.getAttribute("aria-pressed")).toBe("true")
   await expect.poll(mode).toEqual(popupMode)
   const toolbar = await openPopupWindow(ext, "popup.html", 380, 600)
-  await toolbar.getByRole("button", { name: "Keyward menu" }).click()
-  await toolbar.getByRole("menuitem", { name: "Settings" }).waitFor()
+  await toolbar.getByRole("button", { name: "Settings", exact: true }).waitFor()
+  await toolbar.getByRole("button", { name: "Open in a window" }).waitFor()
   expect(
-    await toolbar.getByRole("menuitem", { name: /side panel/i }).count(),
+    await toolbar
+      .getByRole("button", { name: /side panel|Keyward menu/i })
+      .count(),
   ).toBe(0)
   await toolbar.close()
   await panel.click()
@@ -233,14 +235,12 @@ it("keeps the selected toolbar action across a worker restart and switches back 
   await expect.poll(mode).toEqual(sideMode)
   await openPanel(settings)
   await expect.poll(() => panelState(settings)).not.toBeNull()
-  await expect.poll(() => clickInPanel(settings, "Keyward menu")).toBe(true)
   await expect.poll(() => clickInPanel(settings, "Close side panel")).toBe(true)
   await expect.poll(() => panelState(settings)).toBeNull()
   await expect.poll(mode).toEqual(sideMode)
   await openPanel(settings)
   await expect.poll(() => panelState(settings)).not.toBeNull()
   const pageCount = ext.context.pages().length
-  await expect.poll(() => clickInPanel(settings, "Keyward menu")).toBe(true)
   await expect.poll(() => clickInPanel(settings, "Settings")).toBe(true)
   await expect
     .poll(() => panelState(settings))
@@ -258,6 +258,59 @@ it("keeps the selected toolbar action across a worker restart and switches back 
   await expect.poll(() => clickInPanel(settings, "Popup")).toBe(true)
   await expect.poll(() => panelState(settings)).toBeNull()
   await expect.poll(mode).toEqual(popupMode)
+})
+
+it("opens the current settings section in a tab and dismisses only the native panel", async ({
+  onTestFinished,
+}) => {
+  const ext = await launchExtension()
+  onTestFinished(() => ext.close())
+  await ext.clearStorage({ language: "en" })
+  const settings = await ext.openExtensionPage("options.html#general")
+  settings.setDefaultTimeout(5000)
+  await settings
+    .getByRole("button", { name: "Side panel", exact: true })
+    .click()
+  await settings
+    .getByRole("button", { name: "Side panel", pressed: true })
+    .waitFor()
+  await openPanel(settings)
+  await expect.poll(() => clickInPanel(settings, "Settings")).toBe(true)
+  await expect
+    .poll(() => panelState(settings))
+    .toMatchObject({ settings: true })
+  await settings.evaluate(() => {
+    const { chrome } = globalThis as unknown as Chrome
+    const panel = chrome.extension
+      .getViews()
+      .find((view) => view.location.pathname === "/sidepanel.html")
+    panel?.document
+      .querySelector("iframe")
+      ?.contentDocument?.querySelector<HTMLElement>('a[href="#sites"]')
+      ?.click()
+  })
+  await expect
+    .poll(() => panelState(settings))
+    .toMatchObject({ siteFilter: "" })
+  const opened = ext.context.waitForEvent("page", { timeout: 5000 })
+  expect(await clickInPanel(settings, "Open in a new tab")).toBe(true)
+  const tab = await opened
+  await tab.waitForURL(ext.extensionUrl("options.html#sites"), {
+    timeout: 5000,
+  })
+  await tab
+    .getByRole("heading", { name: "Site rules", exact: true })
+    .waitFor({ timeout: 5000 })
+  expect(
+    await tab.getByRole("button", { name: "Open in a new tab" }).count(),
+  ).toBe(0)
+  await expect.poll(() => panelState(settings)).toBeNull()
+  await settings.bringToFront()
+  expect(
+    await settings
+      .getByRole("button", { name: "Side panel", pressed: true })
+      .count(),
+  ).toBe(1)
 })
 
 it("isolates panel navigation and drafts from toolbar and pending views at narrow widths", async ({
@@ -287,7 +340,7 @@ it("isolates panel navigation and drafts from toolbar and pending views at narro
   const search = panel.getByRole("searchbox")
   expect(await search.inputValue()).toBe("")
   await panel.getByRole("button", { name: "Keyward menu" }).click()
-  await panel.getByRole("menuitem", { name: "Settings" }).waitFor()
+  await panel.getByRole("menu").waitFor()
   expect(
     await panel
       .getByRole("menuitem", { name: /Open in side panel|Open in a window/ })
@@ -727,9 +780,12 @@ it("adapts locked providers, non-web pages, searches and account actions to the 
   const add = panel.getByRole("button", { name: "Add item" })
   const fullPanel = async (width: number) => {
     await panel.setViewportSize({ width, height: 910 })
-    const menu = panel.getByRole("button", { name: "Keyward menu" })
-    const bounds = await menu.boundingBox()
-    expect(bounds?.x).toBeGreaterThan(width - 70)
+    const settings = panel.getByRole("button", {
+      name: "Settings",
+      exact: true,
+    })
+    const bounds = await settings.boundingBox()
+    expect(bounds?.x).toBeGreaterThan(width - 85)
     expect(
       await panel.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(width)
@@ -816,6 +872,119 @@ it("adapts locked providers, non-web pages, searches and account actions to the 
   await locked(1080)
 })
 
+async function dragDivider(divider: Locator, x: number, cancel = false) {
+  const bounds = await divider.boundingBox()
+  if (!bounds) throw new Error("Missing divider")
+  expect(bounds.width).toBeGreaterThanOrEqual(10)
+  const page = divider.page()
+  const y = bounds.y + bounds.height / 2
+  await page.mouse.move(bounds.x + bounds.width / 2, y)
+  await page.mouse.down()
+  await page.mouse.move(x, y, { steps: 6 })
+  if (cancel) await page.keyboard.press("Escape")
+  await page.mouse.up()
+}
+
+it("remembers the settings sidebar width independently in the tab and panel", async ({
+  onTestFinished,
+}) => {
+  const ext = await launchExtension()
+  onTestFinished(() => ext.close())
+  await ext.clearStorage({ language: "en" })
+  const tab = await ext.openExtensionPage("options.html#general")
+  tab.setDefaultTimeout(5000)
+  const resize = (pixels: number) =>
+    tab.setViewportSize({ width: pixels, height: 720 })
+  const heading = tab.getByRole("heading", { name: "General", exact: true })
+  const width = () =>
+    tab
+      .getByRole("navigation")
+      .evaluate((el) => el.getBoundingClientRect().width)
+  const label = { name: "Settings sidebar width" }
+  const separator = tab.getByRole("separator", label)
+  const checkRail = async (navigation: Locator) => {
+    const toggle = navigation.getByRole("button", {
+      name: /^(Expand|Collapse) sidebar$/,
+    })
+    const frames = await toggle.evaluate(async (button) => {
+      const nav = button.closest("nav")
+      if (!nav || !(button instanceof HTMLButtonElement))
+        throw new Error("Missing settings navigation")
+      const measure = () =>
+        [...nav.querySelectorAll("svg, img"), button].map((el) => {
+          const rect = el.getBoundingClientRect()
+          return [rect.x, rect.y, rect.width, rect.height]
+        })
+      const start = measure()
+      const original = button.getAttribute("aria-expanded")
+      const samples = []
+      for (let i = 0; i < 2; i++) {
+        button.click()
+        for (let frame = 0; frame < 10; frame++) {
+          await new Promise(requestAnimationFrame)
+          samples.push({
+            icons: measure(),
+            text: button.textContent,
+            expanded: button.getAttribute("aria-expanded"),
+          })
+        }
+      }
+      return { start, original, samples }
+    })
+    for (const [index, sample] of frames.samples.entries()) {
+      expect(sample.text).toBe("")
+      expect(sample.expanded === frames.original).toBe(index >= 10)
+      expect(sample.icons).toEqual(frames.start)
+    }
+  }
+  await resize(1600)
+  await heading.waitFor()
+  await checkRail(tab.getByRole("navigation"))
+  const before = await heading.boundingBox()
+  await dragDivider(separator, 310)
+  await expect.poll(width).toBe(310)
+  expect(await heading.boundingBox()).toEqual(before)
+  await dragDivider(separator, 240, true)
+  await expect.poll(width).toBe(310)
+  await tab.reload()
+  await expect.poll(width).toBe(310)
+  await resize(550)
+  await expect.poll(width).toBeLessThan(210)
+  await resize(480)
+  await separator.waitFor({ state: "detached" })
+  await resize(1600)
+  await expect.poll(width).toBe(310)
+  await separator.press("ArrowLeft")
+  await expect.poll(width).toBe(302)
+  await dragDivider(separator, 60)
+  await expect.poll(width).toBe(60)
+  await tab.getByRole("button", { name: "Expand sidebar" }).click()
+  await expect.poll(width).toBe(302)
+  await separator.dblclick()
+  await expect.poll(width).toBe(256)
+  const panel = await ext.openExtensionPage("sidepanel.html")
+  panel.setDefaultTimeout(5000)
+  await panel.setViewportSize({ width: 760, height: 720 })
+  await panel.getByRole("button", { name: "Settings", exact: true }).click()
+  const settings = panel.frameLocator("iframe")
+  const handle = settings.getByRole("separator", label)
+  const panelWidth = () =>
+    settings
+      .getByRole("navigation")
+      .evaluate((el) => el.getBoundingClientRect().width)
+  await expect.poll(panelWidth).toBe(60)
+  await checkRail(settings.getByRole("navigation"))
+  await dragDivider(handle, 220)
+  await expect.poll(panelWidth).toBe(220)
+  await dragDivider(handle, 155, true)
+  await expect.poll(panelWidth).toBe(220)
+  await handle.press("Home")
+  await expect.poll(panelWidth).toBe(60)
+  await handle.press("ArrowRight")
+  await expect.poll(panelWidth).toBe(220)
+  expect(await width()).toBe(256)
+})
+
 it("resizes the list independently of the item and remembers only deliberate changes", async ({
   onTestFinished,
 }) => {
@@ -856,17 +1025,7 @@ it("resizes the list independently of the item and remembers only deliberate cha
       await panel.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(panel.viewportSize()?.width)
   }
-  const dragTo = async (x: number, cancel = false) => {
-    const rect = await divider.boundingBox()
-    if (!rect) throw new Error("Missing divider")
-    expect(rect.width).toBeGreaterThanOrEqual(10)
-    const y = rect.y + rect.height / 2
-    await panel.mouse.move(rect.x + rect.width / 2, y)
-    await panel.mouse.down()
-    await panel.mouse.move(x, y, { steps: 6 })
-    if (cancel) await panel.keyboard.press("Escape")
-    await panel.mouse.up()
-  }
+  const dragTo = (x: number, cancel = false) => dragDivider(divider, x, cancel)
   await rows.first().waitFor()
   expect(await divider.count()).toBe(0)
   await rows
@@ -918,8 +1077,7 @@ it("resizes the list independently of the item and remembers only deliberate cha
   await close.click()
   await expect.poll(() => divider.count()).toBe(0)
   const previousScroll = await offset()
-  await panel.getByRole("button", { name: "Keyward menu" }).click()
-  await panel.getByRole("menuitem", { name: "Settings", exact: true }).click()
+  await panel.getByRole("button", { name: "Settings", exact: true }).click()
   await panel
     .frameLocator("iframe")
     .getByRole("button", { name: "Back", exact: true })
@@ -991,6 +1149,45 @@ it("keeps the provider tabs above search in both surfaces and centers them in a 
   await layout(panel, 720, "panel-header-wide")
 })
 
+it("keeps the title and menu aligned when opening settings from the locked panel", async ({
+  onTestFinished,
+}) => {
+  const ext = await launchExtension()
+  onTestFinished(() => ext.close())
+  const server = await startMockBitwarden()
+  onTestFinished(() => server.close())
+  await ext.seedBitwarden({
+    server,
+    unlocked: false,
+    name: "Demo",
+    settings: { language: "zh-CN", theme: "light" },
+  })
+  const panel = await ext.openExtensionPage("sidepanel.html")
+  panel.setDefaultTimeout(5000)
+  const settings = panel.frameLocator("iframe")
+  const close = panel.getByRole("button", { name: "关闭侧边栏" })
+  const files = settings.getByRole("button", { name: "导入或导出站点规则" })
+  const expand = settings.getByRole("button", { name: "在新标签页打开" })
+  const vaults = { name: "密码库", level: 1, exact: true }
+  for (const width of [320, 474, 520, 820]) {
+    await panel.setViewportSize({ width, height: 720 })
+    await panel.getByRole("heading", { name: "解锁密码库" }).waitFor()
+    const title = await panel.getByRole("heading", vaults).boundingBox()
+    const actions = await close.boundingBox()
+    await panel.getByRole("button", { name: "设置", exact: true }).click()
+    expect(await settings.getByRole("heading", vaults).boundingBox()).toEqual(
+      title,
+    )
+    expect(await expand.boundingBox()).toEqual(actions)
+    await settings.getByRole("link", { name: "站点规则" }).click()
+    const menu = await files.boundingBox()
+    expect(await expand.boundingBox()).toEqual(actions)
+    if (!menu || !actions) throw new Error("Missing header actions")
+    expect(menu.x + menu.width).toBeLessThanOrEqual(actions.x)
+    await settings.getByRole("button", { name: "返回", exact: true }).click()
+  }
+})
+
 it("edits settings inside the panel, dismisses nested controls first and restores the search", async ({
   onTestFinished,
 }) => {
@@ -1008,18 +1205,20 @@ it("edits settings inside the panel, dismisses nested controls first and restore
   await panel.setViewportSize({ width: 320, height: 630 })
   const pages = ext.context.pages().length
   const settings = panel.frameLocator('iframe[title="Settings"]')
-  const sections = settings.getByRole("combobox", { name: "Settings sections" })
+  const header = settings.getByRole("banner")
+  const sections = settings.getByRole("navigation", {
+    name: "Settings sections",
+  })
   const search = panel.getByRole("searchbox")
   const open = async () => {
-    await panel.getByRole("button", { name: "Keyward menu" }).click()
-    await panel.getByRole("menuitem", { name: "Settings", exact: true }).click()
+    await panel.getByRole("button", { name: "Settings", exact: true }).click()
     await sections.waitFor()
     expect(ext.context.pages()).toHaveLength(pages)
   }
   const checkPage = async (name: string) => {
-    await settings
-      .getByRole("heading", { name, exact: true, level: 1 })
-      .waitFor({ state: "attached" })
+    await header.getByRole("heading", { name, exact: true, level: 1 }).waitFor()
+    expect(await header.textContent()).toBe(name)
+    expect(await header.locator("img").count()).toBe(0)
     await settings
       .locator("body")
       .evaluate(
@@ -1042,15 +1241,14 @@ it("edits settings inside the panel, dismisses nested controls first and restore
       })
   }
   const select = async (name: string) => {
-    await sections.click()
-    await settings.getByRole("option", { name, exact: true }).click()
+    await sections.getByRole("link", { name, exact: true }).click()
     await checkPage(name)
   }
   await search.fill("empty-result")
   await panel.getByText("No matches", { exact: true }).waitFor()
   await open()
   await checkPage("Vaults")
-  await sections.click()
+  await settings.getByRole("combobox").first().click()
   await settings.getByRole("listbox").waitFor()
   await panel.keyboard.press("Escape")
   await settings.getByRole("listbox").waitFor({ state: "hidden" })
@@ -1069,7 +1267,7 @@ it("edits settings inside the panel, dismisses nested controls first and restore
   if (process.env.KEYWARD_DEBUG === "1") await select("Protocol debug")
   await select("Email aliases")
   await select("Site rules")
-  await settings
+  await header
     .getByRole("button", { name: "Import or export site rules" })
     .click()
   await settings.getByRole("menu").waitFor()
@@ -1082,9 +1280,205 @@ it("edits settings inside the panel, dismisses nested controls first and restore
   await expect.poll(() => compact.getAttribute("aria-pressed")).toBe("true")
   await panel.setViewportSize({ width: 920, height: 720 })
   await checkPage("General")
-  await sections.press("Escape")
+  await sections
+    .getByRole("link", { name: "General", exact: true })
+    .press("Escape")
   expect(await search.inputValue()).toBe("empty-result")
   expect(ext.context.pages()).toHaveLength(pages)
+})
+
+it("shows settings alone when a detached window has no extra actions", async ({
+  onTestFinished,
+}) => {
+  const ext = await launchExtension()
+  onTestFinished(() => ext.close())
+  await ext.clearStorage({ language: "en", appleEnabled: false })
+  const popup = await ext.openExtensionPage("popup.html")
+  popup.setDefaultTimeout(5000)
+  const windowOpened = ext.context.waitForEvent("page", { timeout: 5000 })
+  await popup
+    .getByRole("button", { name: "Open in a window", exact: true })
+    .click()
+  const standalone = await windowOpened
+  standalone.setDefaultTimeout(5000)
+  const header = standalone.getByRole("banner")
+  const gear = header.getByRole("button", { name: "Settings", exact: true })
+  await gear.waitFor()
+  expect(await header.getByRole("button").count()).toBe(1)
+  const settingsOpened = ext.context.waitForEvent("page", { timeout: 5000 })
+  await gear.press("Enter")
+  const settings = await settingsOpened
+  await settings.waitForURL("**/options.html*", { timeout: 5000 })
+  expect(standalone.isClosed()).toBe(false)
+})
+
+it("opens a full settings tab from the toolbar popup", async ({
+  onTestFinished,
+}) => {
+  const ext = await launchExtension()
+  onTestFinished(() => ext.close())
+  await ext.clearStorage({ language: "en", appleEnabled: false })
+  const popup = await ext.openExtensionPage("popup.html")
+  popup.setDefaultTimeout(5000)
+  const opened = ext.context.waitForEvent("page", { timeout: 5000 })
+  await popup.getByRole("button", { name: "Settings", exact: true }).click()
+  const tab = await opened
+  tab.setDefaultTimeout(5000)
+  await tab.setViewportSize({ width: 1600, height: 850 })
+  await tab.waitForURL("**/options.html*", { timeout: 5000 })
+  await tab.getByRole("link", { name: "General", exact: true }).click()
+  await tab.getByRole("switch", { name: "Enable logging" }).waitFor()
+  expect(await tab.locator("iframe").count()).toBe(0)
+  const nav = tab.getByRole("navigation")
+  const expand = nav.getByRole("button", { name: "Expand sidebar" })
+  const content = () =>
+    tab
+      .locator("main section")
+      .first()
+      .evaluate((section) => {
+        const { left, right } = section.getBoundingClientRect()
+        return { left, right: document.documentElement.clientWidth - right }
+      })
+  const margins = await content()
+  expect(margins.left).toBeCloseTo(margins.right, 0)
+  await nav.getByRole("button", { name: "Collapse sidebar" }).click()
+  await expand.waitFor()
+  expect(await content()).toEqual(margins)
+  await tab.reload()
+  await expand.waitFor()
+  const sites = nav.getByRole("link", { name: "Site rules" })
+  await nav.getByRole("link", { name: "Email aliases" }).press("Tab")
+  await tab.getByRole("tooltip", { name: "Site rules" }).waitFor()
+  await sites.press("Enter")
+  await tab.getByRole("heading", { name: "Site rules", exact: true }).waitFor()
+  await expand.click()
+  expect(await sites.textContent()).toBe("Site rules")
+})
+
+it("keeps logging controls in the side panel across layout changes and restores the previous search", async ({
+  onTestFinished,
+}) => {
+  const ext = await launchExtension({ showsScrollbars: true })
+  onTestFinished(() => ext.close())
+  const server = await startMockBitwarden()
+  onTestFinished(() => server.close())
+  await ext.seedBitwarden({
+    server,
+    settings: { language: "zh-CN", theme: "dark" },
+  })
+  const page = await ext.openExtensionPage("sidepanel.html")
+  page.setDefaultTimeout(5000)
+  await page.setViewportSize({ width: 380, height: 600 })
+  const count = ext.context.pages().length
+  const search = page.getByRole("searchbox")
+  await search.fill("fixture-query")
+  await page.getByRole("button", { name: "设置", exact: true }).click()
+  const settings = page.frameLocator("iframe")
+  const nav = settings.getByRole("navigation")
+  await nav.getByRole("link", { name: "通用设置" }).click()
+  const toggle = settings.getByRole("switch", { name: "启用日志" })
+  await toggle.waitFor()
+  const logs = nav.getByRole("link", { name: "日志", exact: true })
+  const level = settings.getByRole("combobox", { name: "日志级别" })
+  expect(await logs.count()).toBe(0)
+  expect(await level.count()).toBe(0)
+  await toggle.click()
+  await level.click()
+  await settings.getByRole("option", { name: "WARN" }).click()
+  await expect.poll(() => level.textContent()).toContain("WARN")
+  const widths = [320, 380, 519, 520, 646, 920, 380]
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 600 })
+    await toggle.scrollIntoViewIfNeeded()
+    await expect
+      .poll(() =>
+        nav.evaluate((n) => {
+          const main = n.ownerDocument.querySelector("main")
+          const rect = n.getBoundingClientRect()
+          return !!main && rect.right <= main.getBoundingClientRect().left + 1
+        }),
+      )
+      .toBe(width >= 520)
+    expect(await level.textContent()).toContain("WARN")
+    expect(
+      await nav.locator('[aria-current="page"]').getAttribute("aria-label"),
+    ).toBe("通用设置")
+    if (width < 520) {
+      const positions = await nav.getByRole("link").evaluateAll((links) =>
+        links.map((link) => ({
+          top: link.getBoundingClientRect().top,
+          label: link.querySelector("span")?.getBoundingClientRect().width,
+          hasIcon: !!link.querySelector("svg")?.getBoundingClientRect().width,
+        })),
+      )
+      expect(new Set(positions.map(({ top }) => top)).size).toBe(1)
+      expect(positions.every((link) => link.hasIcon && !link.label)).toBe(true)
+      expect(await settings.locator("header").first().textContent()).toContain(
+        "通用设置",
+      )
+    }
+    expect(
+      await nav.evaluate(
+        (n) =>
+          n.ownerDocument.documentElement.scrollWidth >
+          n.ownerDocument.documentElement.clientWidth,
+      ),
+    ).toBe(false)
+    if (process.env.KEYWARD_UI_SHOTS_DIR)
+      await page.screenshot({
+        path: `${process.env.KEYWARD_UI_SHOTS_DIR}/sidepanel-logs-${width}.png`,
+        animations: "disabled",
+      })
+  }
+  const expand = nav.getByRole("button", { name: "展开侧栏" })
+  const collapse = nav.getByRole("button", { name: "收起侧栏" })
+  expect(await collapse.count()).toBe(0)
+  await page.setViewportSize({ width: 646, height: 730 })
+  await expand.waitFor()
+  expect(await logs.textContent()).toBe("")
+  await expand.click()
+  expect(await logs.textContent()).toBe("日志")
+  await collapse.click()
+  await expand.waitFor()
+  expect(await logs.textContent()).toBe("")
+  expect(
+    await nav.evaluate((el) => el.getBoundingClientRect().width),
+  ).toBeLessThan(72)
+  await logs.hover()
+  await settings.getByRole("tooltip", { name: "日志" }).waitFor()
+  if (process.env.KEYWARD_UI_SHOTS_DIR)
+    await page.screenshot({
+      path: `${process.env.KEYWARD_UI_SHOTS_DIR}/sidepanel-logs-collapsed.png`,
+      animations: "disabled",
+    })
+  await page.setViewportSize({ width: 380, height: 600 })
+  await expect.poll(() => logs.textContent()).toBe("")
+  await logs.hover()
+  await settings.getByRole("tooltip", { name: "日志" }).waitFor()
+  expect(await expand.count()).toBe(0)
+  await page.setViewportSize({ width: 646, height: 730 })
+  await expand.waitFor()
+  expect(await logs.textContent()).toBe("")
+  expect(await level.textContent()).toContain("WARN")
+  await logs.click()
+  await settings.getByRole("button", { name: "停止记录" }).waitFor()
+  const filter = settings.getByRole("textbox", { name: "筛选日志" })
+  await filter.fill("fixture")
+  await filter.press("Escape")
+  expect(await filter.inputValue()).toBe("")
+  await nav.getByRole("link", { name: "通用设置" }).click()
+  await toggle.click()
+  await logs.waitFor({ state: "hidden" })
+  await expand.click()
+  await toggle.press("Escape")
+  await expect.poll(() => search.inputValue()).toBe("fixture-query")
+  await page.getByRole("button", { name: "设置", exact: true }).click()
+  await collapse.waitFor()
+  await collapse.click()
+  await expand.waitFor()
+  await settings.getByRole("button", { name: "返回", exact: true }).click()
+  await search.waitFor()
+  expect(ext.context.pages()).toHaveLength(count)
 })
 
 it("opens settings links from the panel and returns to the originating tool", async ({
@@ -1129,4 +1523,128 @@ it("opens settings links from the panel and returns to the originating tool", as
   await configure.waitFor()
   await panel.getByRole("button", { name: "Back", exact: true }).click()
   expect(ext.context.pages()).toHaveLength(count)
+})
+
+it("toggles the native panel from a docked edge button and remembers its position and visibility", async ({
+  onTestFinished,
+}) => {
+  const ext = await launchExtension()
+  onTestFinished(() => ext.close())
+  const site = await startTestSite()
+  onTestFinished(() => site.close())
+  await ext.clearStorage({ language: "en", appleEnabled: false })
+  const settings = await ext.openExtensionPage("options.html#general")
+  const web = await ext.context.newPage()
+  settings.setDefaultTimeout(5000)
+  web.setDefaultTimeout(5000)
+  await web.setViewportSize({ width: 800, height: 600 })
+  await web.goto(`${site.origin}/login`)
+  const button = web.locator("keyward-panel-button")
+  const mode = settings.getByRole("button", { name: "Side panel", exact: true })
+  const popup = settings.getByRole("button", { name: "Popup", exact: true })
+  const toggle = settings.getByRole("switch", {
+    name: "Show side panel button at page edge",
+  })
+  await popup.waitFor()
+  expect(await toggle.count()).toBe(0)
+  expect(await button.count()).toBe(0)
+  await mode.click()
+  await button.waitFor()
+  expect(await toggle.isChecked()).toBe(true)
+  await web.bringToFront()
+  const bounds = () =>
+    button.evaluate((b) => {
+      const rect = b.getBoundingClientRect()
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    })
+  expect(await bounds()).toEqual({ x: 780, y: 276, width: 20, height: 48 })
+  if (process.env.KEYWARD_UI_SHOTS_DIR)
+    await web.screenshot({
+      path: `${process.env.KEYWARD_UI_SHOTS_DIR}/edge-button.png`,
+    })
+  await web.mouse.move(790, 300)
+  await web.mouse.down()
+  await web.mouse.move(71, 78, { steps: 4 })
+  await web.keyboard.press("Escape")
+  await web.mouse.up()
+  await expect.poll(bounds).toMatchObject({ x: 780, y: 276 })
+  await web.mouse.move(790, 300)
+  await web.mouse.down()
+  await web.mouse.move(42, 150, { steps: 6 })
+  await web.mouse.up()
+  await expect.poll(bounds).toMatchObject({ x: 780, y: 126 })
+  expect(await panelState(settings)).toBeNull()
+  await web.setViewportSize({ width: 680, height: 800 })
+  await expect.poll(bounds).toMatchObject({ x: 660, y: 176 })
+  const other = await ext.context.newPage()
+  other.setDefaultTimeout(5000)
+  await other.goto(`${site.origin.replace("localhost", "127.0.0.1")}/login`)
+  const second = other.locator("keyward-panel-button")
+  await expect
+    .poll(() =>
+      second.evaluate(
+        (b) =>
+          b.getBoundingClientRect().right -
+          document.documentElement.clientWidth,
+      ),
+    )
+    .toBe(0)
+  await web.bringToFront()
+  await web.evaluate(() => {
+    const frame = document.createElement("iframe")
+    frame.src = "/login"
+    document.body.append(frame)
+  })
+  const nested = web.frameLocator("iframe")
+  await nested.locator("#login-form").waitFor()
+  await restartWorker(ext, web, ext.serviceWorker, () => button.click())
+  await expect
+    .poll(() => panelState(settings), { timeout: 5000 })
+    .not.toBeNull()
+  expect(await nested.locator("keyward-panel-button").count()).toBe(0)
+  await web.locator("iframe").evaluate((node) => node.remove())
+  if (process.env.KEYWARD_UI_SHOTS_DIR)
+    await web.screenshot({
+      path: `${process.env.KEYWARD_UI_SHOTS_DIR}/edge-expanded.png`,
+    })
+  await button.click()
+  await expect.poll(() => panelState(settings)).toBeNull()
+  await openPanel(settings)
+  await expect.poll(() => panelState(settings)).not.toBeNull()
+  await other.bringToFront()
+  await second.click()
+  await expect.poll(() => panelState(settings)).toBeNull()
+  await button.click()
+  await expect.poll(() => clickInPanel(settings, "Close side panel")).toBe(true)
+  await expect.poll(() => panelState(settings)).toBeNull()
+  await button.click()
+  await expect.poll(() => panelState(settings)).not.toBeNull()
+  await toggle.click()
+  await button.waitFor({ state: "detached" })
+  await second.waitFor({ state: "detached" })
+  await expect.poll(() => toggle.isChecked()).toBe(false)
+  await popup.click()
+  await toggle.waitFor({ state: "detached" })
+  await mode.click()
+  await toggle.waitFor()
+  await web.reload()
+  expect(await toggle.isChecked()).toBe(false)
+  expect(await button.count()).toBe(0)
+  await toggle.click()
+  await button.waitFor()
+  await second.waitFor()
+  await expect.poll(bounds).toMatchObject({ x: 660, y: 176 })
+  await web.bringToFront()
+  await button.click()
+  await expect.poll(() => panelState(settings)).not.toBeNull()
+  await web.keyboard.press("Space")
+  await expect.poll(() => panelState(settings)).toBeNull()
+  await toggle.click()
+  await button.waitFor({ state: "detached" })
+  await second.waitFor({ state: "detached" })
+  await toggle.click()
+  await button.waitFor()
+  await popup.click()
+  await button.waitFor({ state: "detached" })
+  await second.waitFor({ state: "detached" })
 })

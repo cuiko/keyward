@@ -29,8 +29,8 @@ async function ensureOffscreen(): Promise<void> {
 
 async function write(text: string): Promise<void> {
   await ensureOffscreen()
-  const span = __KEYWARD_DEBUG__
-    ? diagnostics?.begin({
+  const span = diagnostics.enabled
+    ? diagnostics.begin({
         channel: "clipboard",
         source: "background",
         operation: "write",
@@ -42,9 +42,9 @@ async function write(text: string): Promise<void> {
       .catch(() => null)
     if (!clipboardMessage.succeeded(reply))
       throw new VaultError("Could not write to the clipboard", "clipboard")
-    if (__KEYWARD_DEBUG__) span?.finish({ status: "ok" })
+    span?.finish({ status: "ok" })
   } catch (error) {
-    if (__KEYWARD_DEBUG__) span?.finish({ status: "error", error: "clipboard" })
+    span?.finish({ status: "error", error: "clipboard" })
     throw error
   } finally {
     // The queue keeps the next write from racing teardown. A failed close must

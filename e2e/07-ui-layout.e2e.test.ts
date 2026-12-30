@@ -839,6 +839,20 @@ describe("E2E 07 — UI layout in each language and theme", () => {
       .getByPlaceholder(text("options.sites.domainDialog.placeholder"))
       .waitFor()
     await check(settings, "options-domains-editing")
+    // Resizing with the last tab selected must not scroll the page sideways,
+    // even while its selection indicator is still moving.
+    await settings.setViewportSize({ width: 320, height: 760 })
+    const overflow = await settings.evaluate(async () => {
+      const root = document.documentElement
+      let maximum = 0
+      for (let frame = 0; frame < 4; frame++) {
+        await new Promise(requestAnimationFrame)
+        maximum = Math.max(maximum, root.scrollWidth - root.clientWidth)
+      }
+      return maximum
+    })
+    expect(overflow).toBe(0)
+    await check(settings, "options-domains-editing-320")
     await settings.close()
   }
 })

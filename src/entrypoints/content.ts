@@ -24,6 +24,7 @@ import { LoginHint } from "@/content/login-hint"
 import { MenuController } from "@/content/menu-controller"
 import { InlineMenu, SavePrompt } from "@/content/overlays"
 import { PageEvents } from "@/content/page-events"
+import { PanelButton } from "@/content/panel-button"
 import { PasskeySteering } from "@/content/passkey-steering"
 import { setFieldFixesDisabled } from "@/content/site-fixes"
 import { watchForSignIn, watchSubmissions } from "@/content/submit"
@@ -40,6 +41,8 @@ export default defineContentScript({
       isDarkTheme(configuration.current.theme) ? "dark" : "light"
     const language = () => configuration.current.language
     const savePrompt = isTop ? new SavePrompt(ctx, colorScheme, language) : null
+    let panelButton: PanelButton | undefined
+    if (isTop) ctx.onInvalidated(() => panelButton?.host.remove())
 
     const events = new PageEvents(ctx)
     const menu = new InlineMenu(
@@ -66,7 +69,10 @@ export default defineContentScript({
       icons?.update(inputs)
     }
     const isKeywardNode = (node: Node) =>
-      icons?.owns(node) || menu.owns(node) || (savePrompt?.owns(node) ?? false)
+      node === panelButton?.host ||
+      icons?.owns(node) ||
+      menu.owns(node) ||
+      (savePrompt?.owns(node) ?? false)
     const fields = new FieldTracker(ctx, {
       isKeywardNode,
       askCodes: () =>
@@ -118,6 +124,13 @@ export default defineContentScript({
     })
 
     function applyConfig(config: ContentConfig, previous: ContentConfig): void {
+      if (isTop && config.panelButton) {
+        if (panelButton) panelButton.update(config.panelButton, config.language)
+        else panelButton = new PanelButton(config.panelButton, config.language)
+      } else if (panelButton) {
+        panelButton.host.remove()
+        panelButton = undefined
+      }
       const changed =
         config.fieldRoles !== previous.fieldRoles ||
         config.disableFieldFixes !== previous.disableFieldFixes
@@ -162,6 +175,9 @@ export default defineContentScript({
     }
 
     const handlers: ContentHandlers = {
+      "panel.changed"(state) {
+        panelButton?.setState(state)
+      },
       "config.changed"() {
         void configuration.load()
       },

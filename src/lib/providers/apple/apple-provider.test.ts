@@ -85,23 +85,17 @@ describe("AppleProvider.logins", () => {
       ["same", false],
       ["other", false],
     ])
-    expect(trace.result).toStrictEqual(
-      __KEYWARD_DEBUG__
-        ? {
-            hosts: 2,
-            candidates: 4,
-            siteFiltered: 1,
-            duplicates: 1,
-            differentSiteDuplicates: 0,
-            portCollisions: 0,
-            skippedHosts: 0,
-            secondaryHostMatches: 0,
-            codeLookupFailed: true,
-          }
-        : {},
-    )
-    if (!__KEYWARD_DEBUG__)
-      expect(codeEntries).toHaveBeenCalledExactlyOnceWith(page, [])
+    expect(trace.result).toStrictEqual({
+      hosts: 2,
+      candidates: 4,
+      siteFiltered: 1,
+      duplicates: 1,
+      differentSiteDuplicates: 0,
+      portCollisions: 0,
+      skippedHosts: 0,
+      secondaryHostMatches: 0,
+      codeLookupFailed: true,
+    })
   })
 
   it("associates only the first caller with shared login and code requests", async () => {
@@ -129,11 +123,7 @@ describe("AppleProvider.logins", () => {
     for (const [request, body, options] of query.mock.calls) {
       expect(request).not.toHaveProperty("parentId")
       expect(body).not.toHaveProperty("parentId")
-      expect(options).toStrictEqual(
-        __KEYWARD_DEBUG__
-          ? { timeoutMs: 15_000, parentId: first.id }
-          : { timeoutMs: 15_000 },
-      )
+      expect(options).toStrictEqual({ timeoutMs: 15_000, parentId: first.id })
     }
     const counts = {
       hosts: 1,
@@ -146,10 +136,8 @@ describe("AppleProvider.logins", () => {
       neverSavedEntries: 0,
       emptyUsernames: 0,
     }
-    expect(first.result).toStrictEqual(__KEYWARD_DEBUG__ ? counts : {})
-    expect(second.result).toStrictEqual(
-      __KEYWARD_DEBUG__ ? { ...counts, sharedRequests: 2 } : {},
-    )
+    expect(first.result).toStrictEqual(counts)
+    expect(second.result).toStrictEqual({ ...counts, sharedRequests: 2 })
   })
 
   it("combines array and legacy listing counts without reading secret fields", async () => {
@@ -196,22 +184,18 @@ describe("AppleProvider.logins", () => {
     )
     expect(logins).toHaveLength(2)
     expect(secret).not.toHaveBeenCalled()
-    expect(trace.result).toStrictEqual(
-      __KEYWARD_DEBUG__
-        ? {
-            hosts: 2,
-            skippedHosts: 0,
-            listed: 7,
-            invalidEntries: 3,
-            neverSavedEntries: 2,
-            emptyUsernames: 2,
-            candidates: 2,
-            duplicates: 0,
-            siteFiltered: 0,
-            secondaryHostMatches: 0,
-          }
-        : {},
-    )
+    expect(trace.result).toStrictEqual({
+      hosts: 2,
+      skippedHosts: 0,
+      listed: 7,
+      invalidEntries: 3,
+      neverSavedEntries: 2,
+      emptyUsernames: 2,
+      candidates: 2,
+      duplicates: 0,
+      siteFiltered: 0,
+      secondaryHostMatches: 0,
+    })
   })
 
   it("distinguishes port collisions and counts secondary hosts only on retained entries", async () => {
@@ -232,24 +216,20 @@ describe("AppleProvider.logins", () => {
       withoutCodes: true,
     })
     expect(logins).toHaveLength(1)
-    expect(trace.result).toStrictEqual(
-      __KEYWARD_DEBUG__
-        ? {
-            hosts: 1,
-            skippedHosts: 0,
-            listed: 4,
-            invalidEntries: 0,
-            neverSavedEntries: 0,
-            emptyUsernames: 0,
-            candidates: 4,
-            siteFiltered: 0,
-            duplicates: 3,
-            differentSiteDuplicates: 2,
-            portCollisions: 1,
-            secondaryHostMatches: 1,
-          }
-        : {},
-    )
+    expect(trace.result).toStrictEqual({
+      hosts: 1,
+      skippedHosts: 0,
+      listed: 4,
+      invalidEntries: 0,
+      neverSavedEntries: 0,
+      emptyUsernames: 0,
+      candidates: 4,
+      siteFiltered: 0,
+      duplicates: 3,
+      differentSiteDuplicates: 2,
+      portCollisions: 1,
+      secondaryHostMatches: 1,
+    })
   })
 
   it("leaves reply counters absent when no host can be queried", async () => {
@@ -263,17 +243,13 @@ describe("AppleProvider.logins", () => {
       withoutCodes: true,
     })
     expect(query).not.toHaveBeenCalled()
-    expect(trace.result).toStrictEqual(
-      __KEYWARD_DEBUG__
-        ? {
-            hosts: 0,
-            skippedHosts: 1,
-            candidates: 0,
-            siteFiltered: 0,
-            duplicates: 0,
-          }
-        : {},
-    )
+    expect(trace.result).toStrictEqual({
+      hosts: 0,
+      skippedHosts: 1,
+      candidates: 0,
+      siteFiltered: 0,
+      duplicates: 0,
+    })
   })
 
   it("shares numeric counts with a traced caller joining an untraced request", async () => {
@@ -287,17 +263,13 @@ describe("AppleProvider.logins", () => {
     await Promise.all([first, joined])
     expect(query).toHaveBeenCalledOnce()
     expect(query.mock.calls[0]?.[2]).toStrictEqual({ timeoutMs: 15_000 })
-    expect(trace.result).toStrictEqual(
-      __KEYWARD_DEBUG__
-        ? {
-            sharedRequests: 1,
-            listed: 2,
-            invalidEntries: 1,
-            neverSavedEntries: 0,
-            emptyUsernames: 1,
-          }
-        : {},
-    )
+    expect(trace.result).toStrictEqual({
+      sharedRequests: 1,
+      listed: 2,
+      invalidEntries: 1,
+      neverSavedEntries: 0,
+      emptyUsernames: 1,
+    })
   })
 
   it("keeps null PWD logins without guessing a passkey or issuing a password read", async () => {

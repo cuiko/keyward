@@ -29,14 +29,14 @@ import { cn } from "@/lib/utils"
 import { downloadJson } from "./download-json"
 import { JsonFileInput } from "./json-file-input"
 import { currentHash } from "./navigation"
-import { Card, Option } from "./parts"
+import { Option } from "./parts"
 
 /** A little longer than a folded section takes to unfold. */
 const UNFOLD_MS = 300
 
 export function SettingsTools() {
   return (
-    <Card>
+    <div className="border-y">
       <ToolRow
         title={t("options.keys.shortcuts.title")}
         icon={KeyboardIcon}
@@ -47,7 +47,7 @@ export function SettingsTools() {
       <ToolRow title={t("options.keys.file.title")} icon={FileJsonIcon}>
         <SettingsFile />
       </ToolRow>
-    </Card>
+    </div>
   )
 }
 
@@ -93,7 +93,7 @@ function ToolRow({
     >
       <CollapsibleTrigger
         ref={trigger}
-        className="flex w-full items-center gap-3 px-5 py-3.5 text-left text-sm font-medium hover:bg-muted/50 focus-visible:-outline-offset-2"
+        className="flex w-full items-center gap-3 py-3.5 text-left text-sm font-medium hover:bg-muted/50 focus-visible:-outline-offset-2"
       >
         <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
         {title}
@@ -177,7 +177,7 @@ function Shortcuts() {
           </Option>
         )
       })}
-      <div className="flex justify-end border-t px-5">
+      <div className="flex justify-end border-t">
         <Button
           variant="outline"
           size="sm"

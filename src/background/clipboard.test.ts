@@ -7,8 +7,8 @@ import { updateSettings } from "@/lib/settings"
 import { CLEAR_CLIPBOARD_ALARM, clearClipboard, copyText } from "./clipboard"
 
 afterEach(() => {
-  diagnostics?.setRecording(false)
-  diagnostics?.clear()
+  diagnostics.setRecording(false)
+  diagnostics.clear()
 })
 
 beforeEach(() => {
@@ -44,35 +44,32 @@ describe("offscreen clipboard messages", () => {
 })
 
 describe("copyText", () => {
-  it.runIf(__KEYWARD_DEBUG__)(
-    "reports one debug outcome per offscreen write without clipboard or error text",
-    async () => {
-      diagnostics?.setRecording(true)
-      const begin = vi.spyOn(Diagnostics.prototype, "begin")
-      vi.spyOn(fakeBrowser.runtime, "getContexts").mockResolvedValue([
-        {},
-      ] as never)
-      vi.spyOn(fakeBrowser.runtime, "sendMessage")
-        .mockResolvedValueOnce({ ok: true } as never)
-        .mockRejectedValueOnce(new Error("fixture-only"))
-      await copyText("fixture-only", false)
-      await expect(copyText("fixture-only", false)).rejects.toMatchObject({
-        code: "clipboard",
-      })
-      const meta = {
-        channel: "clipboard",
-        source: "background",
-        operation: "write",
-      }
-      expect(begin.mock.calls).toStrictEqual([[meta], [meta]])
-      const entries = diagnostics?.snapshot.entries
-      expect(entries).toMatchObject([
-        { status: "error", error: "clipboard" },
-        { status: "ok" },
-      ])
-      expect(JSON.stringify(entries)).not.toContain("fixture-only")
-    },
-  )
+  it("reports one debug outcome per offscreen write without clipboard or error text", async () => {
+    diagnostics.setRecording(true)
+    const begin = vi.spyOn(Diagnostics.prototype, "begin")
+    vi.spyOn(fakeBrowser.runtime, "getContexts").mockResolvedValue([
+      {},
+    ] as never)
+    vi.spyOn(fakeBrowser.runtime, "sendMessage")
+      .mockResolvedValueOnce({ ok: true } as never)
+      .mockRejectedValueOnce(new Error("fixture-only"))
+    await copyText("fixture-only", false)
+    await expect(copyText("fixture-only", false)).rejects.toMatchObject({
+      code: "clipboard",
+    })
+    const meta = {
+      channel: "clipboard",
+      source: "background",
+      operation: "write",
+    }
+    expect(begin.mock.calls).toStrictEqual([[meta], [meta]])
+    const entries = diagnostics.snapshot.entries
+    expect(entries).toMatchObject([
+      { status: "error", error: "clipboard" },
+      { status: "ok" },
+    ])
+    expect(JSON.stringify(entries)).not.toContain("fixture-only")
+  })
 
   it("closes each document before the next copy or timed clear", async () => {
     const begin = vi.spyOn(Diagnostics.prototype, "begin")
@@ -99,14 +96,7 @@ describe("copyText", () => {
     if (!alarm) throw new Error("Missing clear alarm")
     await clearClipboard(alarm.scheduledTime)
     expect(actions).toEqual(Array(3).fill(["open", "write", "close"]).flat())
-    if (__KEYWARD_DEBUG__) {
-      expect(begin.mock.results.map(({ value }) => value)).toStrictEqual([
-        undefined,
-        undefined,
-        undefined,
-      ])
-      expect(diagnostics?.snapshot.entries).toEqual([])
-    } else expect(begin).not.toHaveBeenCalled()
+    expect(begin).not.toHaveBeenCalled()
   })
 
   it("keeps the clear alarm when the document has already closed", async () => {

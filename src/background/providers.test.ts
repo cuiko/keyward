@@ -78,11 +78,11 @@ describe("Providers.search", () => {
 describe("popup search activity", () => {
   beforeEach(() => {
     fakeBrowser.reset()
-    diagnostics?.clear()
-    diagnostics?.setRecording(false)
+    diagnostics.clear()
+    diagnostics.setRecording(false)
     return () => {
-      diagnostics?.setRecording(false)
-      diagnostics?.clear()
+      diagnostics.setRecording(false)
+      diagnostics.clear()
       vi.restoreAllMocks()
     }
   })
@@ -108,29 +108,24 @@ describe("popup search activity", () => {
     await handle(fields, { kind: "popup" })
     expect(request.mock.calls[0]).toStrictEqual([fields.query, fields.scope])
     expect(search.mock.calls[0]).toStrictEqual([VAULT.id, fields.query])
-    expect(diagnostics?.snapshot.entries ?? []).toEqual([])
-    diagnostics?.setRecording(true)
+    expect(diagnostics.snapshot.entries).toEqual([])
+    diagnostics.setRecording(true)
     const found = await handle(fields, { kind: "popup", activityId: 86 })
     expect(found).toHaveLength(2)
     expect(found[0]?.notes).toHaveLength(1)
     expect(excluded).not.toHaveBeenCalled()
     expect(unavailable).not.toHaveBeenCalled()
-    if (__KEYWARD_DEBUG__) {
-      expect(diagnostics?.snapshot.entries).toMatchObject([
-        {
-          parentId: 86,
-          channel: "match",
-          source: "bitwarden",
-          operation: "vault.search",
-          result: { logins: 0, notes: 1, matches: 1 },
-        },
-      ])
-      expect(JSON.stringify(diagnostics?.snapshot)).not.toContain("private-")
-    } else {
-      expect(search.mock.calls[1]).toStrictEqual([VAULT.id, fields.query])
-      expect(request.mock.calls[1]).toStrictEqual([fields.query, fields.scope])
-      expect(diagnostics).toBeUndefined()
-    }
+
+    expect(diagnostics.snapshot.entries).toMatchObject([
+      {
+        parentId: 86,
+        channel: "match",
+        source: "bitwarden",
+        operation: "vault.search",
+        result: { logins: 0, notes: 1, matches: 1 },
+      },
+    ])
+    expect(JSON.stringify(diagnostics.snapshot)).not.toContain("private-")
   })
 
   it("passes the Apple search ID to both helper listings only for normalized site queries", async () => {
@@ -153,7 +148,7 @@ describe("popup search activity", () => {
     const logins = vi.spyOn(apple, "logins")
     const handle = popupItemHandlers(new Providers([apple]))["popup.search"]
       .handle
-    diagnostics?.setRecording(true)
+    diagnostics.setRecording(true)
     const empty = await handle(
       { query: "private text" },
       { kind: "popup", activityId: 100 },
@@ -168,46 +163,40 @@ describe("popup search activity", () => {
     expect(
       send.mock.calls.map(([command]) => command.cmd).sort((a, b) => a - b),
     ).toEqual([Cmd.GetLoginNamesForUrl, Cmd.GetOneTimeCodes])
-    const entries = diagnostics?.snapshot.entries ?? []
-    if (__KEYWARD_DEBUG__) {
-      expect(entries).toMatchObject([
-        {
-          operation: "vault.search",
-          parentId: 101,
-          source: "apple",
-          result: {
-            siteQuery: true,
-            url: "https://example.test:8443/sign/in",
-            hosts: 1,
-            matches: 1,
-            logins: 1,
-            notes: 0,
-          },
+    const entries = diagnostics.snapshot.entries
+
+    expect(entries).toMatchObject([
+      {
+        operation: "vault.search",
+        parentId: 101,
+        source: "apple",
+        result: {
+          siteQuery: true,
+          url: "https://example.test:8443/sign/in",
+          hosts: 1,
+          matches: 1,
+          logins: 1,
+          notes: 0,
         },
-        {
-          operation: "vault.search",
-          parentId: 100,
-          source: "apple",
-          result: { siteQuery: false, logins: 0, notes: 0, matches: 0 },
-        },
-      ])
-      expect(entries[1]?.result).not.toHaveProperty("url")
-      expect(logins.mock.calls[0]?.[2]?.trace?.id).toBe(entries[0]?.id)
-      expect(JSON.stringify(entries)).not.toMatch(
-        /private|matchedLogins|params/,
-      )
-    } else {
-      expect(logins.mock.calls[0]).toHaveLength(2)
-      expect(entries).toEqual([])
-    }
+      },
+      {
+        operation: "vault.search",
+        parentId: 100,
+        source: "apple",
+        result: { siteQuery: false, logins: 0, notes: 0, matches: 0 },
+      },
+    ])
+    expect(entries[1]?.result).not.toHaveProperty("url")
+    expect(logins.mock.calls[0]?.[2]?.trace?.id).toBe(entries[0]?.id)
+    expect(JSON.stringify(entries)).not.toMatch(/private|matchedLogins|params/)
+
     for (const [request, body, options] of send.mock.calls) {
       expect(request).not.toHaveProperty("parentId")
       expect(body).not.toHaveProperty("parentId")
-      expect(options).toStrictEqual(
-        __KEYWARD_DEBUG__
-          ? { timeoutMs: 15000, parentId: entries[0]?.id }
-          : { timeoutMs: 15000 },
-      )
+      expect(options).toStrictEqual({
+        timeoutMs: 15000,
+        parentId: entries[0]?.id,
+      })
     }
   })
 })

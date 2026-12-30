@@ -186,22 +186,21 @@ export class RequestRouter<Api extends ApiShape> {
     }
     const fields = isRecord(payload) ? payload : {}
     const invoke = () => handler.handle(fields, context)
+    // Invoke in the message listener's call stack, while Chrome still grants user activation.
+    const dispatch = async () =>
+      this.middleware
+        ? this.middleware({ type, sender: context, fields }, invoke)
+        : invoke()
     // Chrome keeps this particular response channel open only when the listener returns true.
-    Promise.resolve()
-      .then(() =>
-        this.middleware
-          ? this.middleware({ type, sender: context, fields }, invoke)
-          : invoke(),
-      )
-      .then(
-        (value) => respond({ ok: true, value: value ?? null }),
-        (error: unknown) =>
-          respond({
-            ok: false,
-            error: error instanceof Error ? error.message : String(error),
-            code: this.errorCode(error),
-          }),
-      )
+    dispatch().then(
+      (value) => respond({ ok: true, value: value ?? null }),
+      (error: unknown) =>
+        respond({
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          code: this.errorCode(error),
+        }),
+    )
     return true
   }
 }

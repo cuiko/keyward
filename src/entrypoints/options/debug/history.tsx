@@ -23,7 +23,6 @@ import { isRecord } from "@/lib/guards"
 import { HelperCapabilities } from "@/lib/providers/apple/helper-capabilities"
 import { Cmd, QueryStatus } from "@/lib/providers/apple/protocol"
 import { cn } from "@/lib/utils"
-import { Card } from "../parts"
 import { Compare } from "./compare"
 import { previousExchange } from "./comparison"
 import { labels } from "./messages"
@@ -219,20 +218,18 @@ export function History({
 }) {
   const text = labels()
   const recentId = entries[0]?.id
-  const HeadingIcon = previewing ? EyeIcon : HistoryIcon
   const list = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (recentId || previewing) list.current?.scrollTo(0, 0)
   }, [recentId, previewing])
   return (
-    <Card className="flex min-w-0 flex-col @min-[54rem]/page:max-h-[max(14rem,calc(100svh-8rem))]">
-      <div className="flex min-h-[58px] shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+    <div className="flex min-h-0 min-w-0 flex-col border-t @min-[54rem]/page:border-t-0 @min-[54rem]/page:border-l">
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
         <h2
           ref={titleRef}
           tabIndex={-1}
-          className="flex scroll-mt-8 items-center gap-2 text-base font-semibold outline-none"
+          className="flex scroll-mt-28 items-center gap-2 text-sm font-semibold outline-none"
         >
-          <HeadingIcon className="size-4 text-brand-ink" />
           {previewing ? text.previewTitle : text.history}
           {!previewing && (
             <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
@@ -271,13 +268,11 @@ export function History({
         className="max-h-[max(26rem,calc(100svh-16rem))] min-h-0 flex-1 overflow-y-auto @min-[54rem]/page:max-h-none"
       >
         {previewing && (
-          <section className="p-4" aria-label={text.previewTitle}>
+          <section aria-label={text.previewTitle}>
             {preview ? (
-              <div className="rounded-lg border bg-canvas/60">
-                <RequestJson title={text[preview.kind]} request={preview} />
-              </div>
+              <RequestJson title={text[preview.kind]} request={preview} />
             ) : (
-              <p className="text-sm text-muted-foreground">
+              <p className="p-3 text-sm text-muted-foreground">
                 {text.invalidPreview}
               </p>
             )}
@@ -294,6 +289,6 @@ export function History({
           ))}
         </div>
       </div>
-    </Card>
+    </div>
   )
 }

@@ -22,5 +22,5 @@ export function debugTitle() {
 }
 
 export function activityTitle() {
-  return currentLanguage() === "zh-CN" ? "插件调试" : "Extension debug"
+  return currentLanguage() === "zh-CN" ? "日志" : "Logs"
 }

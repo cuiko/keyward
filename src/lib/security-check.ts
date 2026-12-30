@@ -24,8 +24,8 @@ export async function checkPasswordBreach(password: string): Promise<number> {
   const hash = await sha1HexUpper(password)
   const prefix = hash.slice(0, 5)
   const suffix = hash.slice(5)
-  const span = __KEYWARD_DEBUG__
-    ? diagnostics?.begin({
+  const span = diagnostics.enabled
+    ? diagnostics.begin({
         channel: "http",
         source: "breach",
         operation: "password.range",

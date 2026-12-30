@@ -44,8 +44,8 @@ import { AUTO_LOCK_MINUTES, type AutoLockMinutes } from "@/lib/settings"
 import { cn } from "@/lib/utils"
 import { navigate } from "./navigation"
 import {
-  Card,
   Option,
+  OptionGroup,
   PageHeader,
   SwitchOption,
   useDialogOpening,
@@ -68,8 +68,7 @@ function lockTimes(): (readonly [AutoLockMinutes | "never", string])[] {
   ]
 }
 
-/** The Passwords card: its switch, or the way to set it up first, and how to remove it. */
-function PasswordsCard({
+function PasswordsSection({
   enabled,
   supported,
   availability,
@@ -93,21 +92,20 @@ function PasswordsCard({
     />
   )
   return (
-    <Card>
-      <Option
-        name={
-          <span className="flex items-center gap-2.5">
-            <BrandIcon kind="apple" />
-            {providerName("apple")}
-          </span>
-        }
-        description={
-          appleNeedsSetup
-            ? t("options.vaults.apple.notSetUp")
-            : t("options.vaults.apple.description")
-        }
-      >
-        {appleNeedsSetup ? (
+    <OptionGroup
+      title={
+        <>
+          <BrandIcon kind="apple" />
+          {providerName("apple")}
+        </>
+      }
+      description={
+        appleNeedsSetup
+          ? t("options.vaults.apple.notSetUp")
+          : t("options.vaults.apple.description")
+      }
+      action={
+        appleNeedsSetup ? (
           <div className="flex items-center gap-3">
             <Button
               variant="outline"
@@ -120,20 +118,16 @@ function PasswordsCard({
           </div>
         ) : (
           appleSwitch
-        )}
-      </Option>
+        )
+      }
+    >
       {/* Folded under the switch, as it is needed about once per Mac. */}
       {supported && !appleNeedsSetup && (
-        <div
-          className={cn(
-            "-mt-1 px-5 pb-3",
-            availability === null && "invisible",
-          )}
-        >
+        <div className={cn("pb-1", availability === null && "invisible")}>
           <RemovalDetails />
         </div>
       )}
-    </Card>
+    </OptionGroup>
   )
 }
 
@@ -143,7 +137,7 @@ export function VaultsPage({
   passwords: PasswordsAvailability | null
 }) {
   const [settings, update] = useSettings()
-  const { accounts, load } = useVaultAccounts()
+  const { accounts, looked, load } = useVaultAccounts()
   const [renaming, setRenaming] = useState<AccountSummary | null>(null)
   /** The account whose sign-out waits for confirmation. */
   const [signingOut, setSigningOut] = useState<AccountSummary | null>(null)
@@ -153,7 +147,7 @@ export function VaultsPage({
 
   const passwordsSupported = usePasswordsSupported()
 
-  if (!settings || passwordsSupported === null) return null
+  if (!settings || passwordsSupported === null || !looked) return null
 
   const signOut = async (account: AccountSummary) => {
     try {
@@ -181,27 +175,26 @@ export function VaultsPage({
   return (
     <>
       <PageHeader title={t("options.vaults.title")} />
-      <PasswordsCard
+      <PasswordsSection
         enabled={settings.appleEnabled}
         supported={passwordsSupported}
         availability={passwords}
         onEnabledChange={(appleEnabled) => update({ appleEnabled })}
       />
-      <Card>
-        <Option
-          name={
-            <span className="flex items-center gap-2.5">
-              <BrandIcon kind="bitwarden" />
-              {providerName("bitwarden")}
-            </span>
-          }
-          description={
-            accounts.length
-              ? t("options.vaults.bitwarden.signedInDescription")
-              : t("options.vaults.bitwarden.signedOutDescription")
-          }
-        >
-          {accounts.length ? (
+      <OptionGroup
+        title={
+          <>
+            <BrandIcon kind="bitwarden" />
+            {providerName("bitwarden")}
+          </>
+        }
+        description={
+          accounts.length
+            ? t("options.vaults.bitwarden.signedInDescription")
+            : t("options.vaults.bitwarden.signedOutDescription")
+        }
+        action={
+          accounts.length ? (
             <Button
               variant="outline"
               size="sm"
@@ -214,8 +207,9 @@ export function VaultsPage({
             <Button size="sm" onClick={() => navigate("onboard")}>
               {t("options.vaults.bitwarden.signIn")}
             </Button>
-          )}
-        </Option>
+          )
+        }
+      >
         {accounts.map((account) => {
           const justSynced = syncedId === account.id && syncing !== account.id
           const syncLabel = justSynced
@@ -224,11 +218,14 @@ export function VaultsPage({
           return (
             <Option
               key={account.id}
-              name={account.label}
+              className="border-b border-border/60"
+              name={account.name || account.email}
               description={accountDetail(account)}
             >
-              {/* Under the name, where a narrow window puts them, the first icon starts with it. */}
-              <div className="-ml-2 flex gap-1.5">
+              <fieldset
+                className="ml-auto flex gap-1.5"
+                aria-label={account.label}
+              >
                 <Button
                   variant="ghost"
                   size="icon"
@@ -268,7 +265,7 @@ export function VaultsPage({
                 >
                   {t("options.vaults.bitwarden.signOut")}
                 </Button>
-              </div>
+              </fieldset>
             </Option>
           )
         })}
@@ -278,6 +275,7 @@ export function VaultsPage({
             description={t("options.vaults.autoLock.description")}
           >
             <ChoiceSelect
+              className="@max-[480px]/settings:w-full"
               names={lockTimes()}
               value={settings.autoLockMinutes ?? "never"}
               onChange={(minutes) =>
@@ -303,7 +301,7 @@ export function VaultsPage({
             onCheckedChange={(checked) => update({ lockOnSystemLock: checked })}
           />
         )}
-      </Card>
+      </OptionGroup>
       {/* Never silently switch the destination of an open migration after a lock. */}
       <VaultToolsSection
         key={JSON.stringify(

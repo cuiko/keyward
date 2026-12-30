@@ -14,13 +14,12 @@ import {
   withSiteEntries,
 } from "@/lib/site-rules"
 import {
-  EquivalentDomainsCard,
+  EquivalentDomains,
   type EquivalentDomainsEditing,
   groupKey,
-} from "./equivalent-domains-card"
+} from "./equivalent-domains"
 import { MatchTest } from "./match-test"
-import { inPanel } from "./navigation"
-import { PageHeader, Section } from "./parts"
+import { OptionGroup, PageHeader } from "./parts"
 import { RuleDialog, type RuleEditing } from "./rule-dialog"
 import { SiteDialog, type SiteEditing } from "./site-dialog"
 import { SiteFiles } from "./site-files"
@@ -191,13 +190,10 @@ export function SitesPage({
 
   return (
     <>
-      <div
-        className={inPanel ? "contents" : "flex items-center justify-between"}
-      >
-        <PageHeader title={t("options.sites.title")} />
-        {!inPanel && <SiteFiles />}
-      </div>
-      <Tabs value={tab} onValueChange={setTab} className="gap-5">
+      <PageHeader title={t("options.sites.title")}>
+        <SiteFiles />
+      </PageHeader>
+      <Tabs value={tab} onValueChange={setTab} className="gap-0 first:pt-4">
         <TabsList
           aria-label={t("options.sites.title")}
           className="h-9 w-full max-[360px]:[&>button]:px-1 max-[360px]:[&>button]:text-xs"
@@ -212,7 +208,7 @@ export function SitesPage({
             {t("options.sites.matching")}
           </TabsTrigger>
         </TabsList>
-        <TabsContent value="websites" keepMounted>
+        <TabsContent value="websites" className="pt-5" keepMounted>
           <SiteLookup
             memory={lookupMemory}
             settings={settings}
@@ -245,7 +241,7 @@ export function SitesPage({
             )}
           </SiteLookup>
         </TabsContent>
-        <TabsContent value="rules">
+        <TabsContent value="rules" className="pt-5">
           <div className="mb-3 flex items-center justify-between gap-3">
             <p className="text-sm text-muted-foreground">
               {t("options.sites.priority")}
@@ -268,26 +264,26 @@ export function SitesPage({
             onChange={changeRule}
           />
         </TabsContent>
-        <TabsContent value="matching" className="space-y-6">
-          <Section
+        <TabsContent value="matching">
+          <OptionGroup
             title={t("options.sites.domains.title")}
+            description={t("options.sites.domains.description")}
             action={
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setDomainEditing({ target: "new", chipIndex: null })
-                }
-              >
-                <PlusIcon />
-                {t("options.sites.domains.add")}
-              </Button>
+              !domainEditing && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setDomainEditing({ target: "new", chipIndex: null })
+                  }
+                >
+                  <PlusIcon />
+                  {t("options.sites.domains.add")}
+                </Button>
+              )
             }
           >
-            <p className="text-sm text-muted-foreground">
-              {t("options.sites.domains.description")}
-            </p>
-            <EquivalentDomainsCard
+            <EquivalentDomains
               groups={settings.equivalentDomains}
               editing={domainEditing}
               onStartEdit={setDomainEditing}
@@ -299,7 +295,7 @@ export function SitesPage({
               }
               onDelete={deleteDomainGroup}
             />
-          </Section>
+          </OptionGroup>
           <MatchTest settings={settings} />
         </TabsContent>
       </Tabs>

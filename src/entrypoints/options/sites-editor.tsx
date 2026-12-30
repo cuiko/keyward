@@ -150,7 +150,7 @@ export function SitesEditor({
           }}
         >
           <PlusIcon />
-          {t("options.sites.ruleDialog.addSite")}
+          {t("options.sites.dialog.addToList")}
         </Button>
       </div>
       <FieldError className="text-xs">

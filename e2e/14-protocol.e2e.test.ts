@@ -1267,6 +1267,39 @@ describe.runIf(debug)("protocol editor scenarios", () => {
     expect(helper.pairingMessages).toBe(4)
   })
 
+  it("scrolls long requests and responses independently inside the two-column view", async () => {
+    await selectMethod(page, "Hello")
+    for (let i = 1; i <= 6; i++) {
+      await button("Send").click()
+      await expect.poll(() => logs().count()).toBe(i)
+    }
+    await logs().first().getByText("Received", { exact: true }).waitFor()
+    await selectMethod(page, "CmdGetPassword4LoginName")
+    await button("Advanced").click()
+    const overflow = () =>
+      page.evaluate(() => {
+        const root = document.documentElement
+        return root.scrollHeight - root.clientHeight
+      })
+    for (const height of [900, 540, 360]) {
+      await page.setViewportSize({ width: 1440, height })
+      await expect.poll(overflow).toBe(0)
+      await logs().last().scrollIntoViewIfNeeded()
+      await button("Add field").scrollIntoViewIfNeeded()
+      expect(await page.evaluate(() => window.scrollY)).toBe(0)
+      expect(
+        await logs()
+          .last()
+          .evaluate((el) => el.getBoundingClientRect().bottom),
+      ).toBeLessThanOrEqual(height)
+    }
+    await page.setViewportSize({ width: 390, height: 640 })
+    await expect.poll(overflow).toBeGreaterThan(0)
+    await logs().last().scrollIntoViewIfNeeded()
+    await page.setViewportSize({ width: 1440, height: 768 })
+    await expect.poll(overflow).toBe(0)
+  })
+
   it("keeps send and cancel reachable across short split-view windows", async () => {
     await selectMethod(page, "CmdSetIconNTitle")
     await button("Advanced").click()

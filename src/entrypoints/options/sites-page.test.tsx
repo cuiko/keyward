@@ -49,6 +49,29 @@ async function deleteSite(site: string) {
 }
 
 describe("Site settings", () => {
+  it.each([
+    ["new.example.test", "Add site", "Add site"],
+    ["listed.example.test", "Edit", "Edit site"],
+  ])(
+    "opens the matching editor from a lookup for %s",
+    async (host, action, title) => {
+      await updateSettings({ sites: [siteEntry("listed.example.test")] })
+      render(<SitesPage />)
+      fireEvent.change(
+        await screen.findByRole("textbox", { name: "Web address" }),
+        {
+          target: { value: `https://${host}/sign-in?from=sample` },
+        },
+      )
+      const button = await screen.findByRole("button", { name: action })
+      expect(button.getAttribute("aria-description")).toBe(host)
+      fireEvent.click(button)
+      const dialog = await screen.findByRole("dialog", { name: title })
+      expect(dialog.textContent).toContain(host)
+      expect(dialog.textContent).not.toContain("from=sample")
+    },
+  )
+
   it("groups corrections by exact host, including field-only sites, without changing their origins", async () => {
     await updateSettings({ sites: [siteEntry("example.com")] })
     const key = JSON.stringify(["text", "user", "", "", ""])

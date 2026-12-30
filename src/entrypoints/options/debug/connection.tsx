@@ -66,47 +66,48 @@ export function Connection({ state, pending, run, entries }: Protocol) {
   const phase = state?.phase ?? "checking"
   const busy = !!pending || phase === "connecting" || phase === "checking"
   return (
-    <div className="flex min-w-0 flex-wrap items-center justify-start gap-x-4 gap-y-2 @min-[54rem]/page:justify-end">
-      <div className="flex items-center gap-2 text-sm font-semibold">
-        <BrandIcon kind="apple" className="size-5" />
-        Apple Passwords
-      </div>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 @max-[23rem]/page:gap-x-1 @min-[54rem]/page:justify-end">
       <div
-        role="status"
         className={cn(
-          "flex min-w-0 items-center gap-2 rounded-lg bg-muted px-2.5 py-1.5 text-xs font-medium",
-          phase === "paired" && "bg-success/10 text-success",
-          phase === "unavailable" && "bg-destructive/10 text-destructive",
-          phase === "unpaired" &&
-            "bg-amber-500/10 text-amber-800 dark:text-amber-300",
+          "flex items-center gap-2 text-sm font-semibold @max-[23rem]/page:text-[13px]",
+          phase !== "unpaired" && "@max-[26rem]/page:hidden",
         )}
       >
-        <span
-          aria-hidden
-          className={cn(
-            "size-2 shrink-0 rounded-full bg-muted-foreground",
-            phase === "paired" && "bg-success",
-            (phase === "unpaired" || phase === "awaitingCode") &&
-              "bg-amber-500",
-            phase === "unavailable" && "bg-destructive",
-          )}
-        />
-        <div className="min-w-0 [overflow-wrap:anywhere]">
-          {text[phase]}
-          {pairingError && phase === "unpaired" && (
-            <FormError>{pairingError}</FormError>
-          )}
-          {phase === "unavailable" && state?.error && (
-            <span className="block text-xs text-muted-foreground">
-              {state.error}
-            </span>
-          )}
-        </div>
+        <BrandIcon kind="apple" className="size-5 @max-[23rem]/page:hidden" />
+        Apple Passwords
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {phase === "awaitingCode" && (
-          <PairingCode run={run} pending={pending} />
-        )}
+      {phase === "unpaired" ? (
+        pairingError && <FormError>{pairingError}</FormError>
+      ) : (
+        <div
+          role="status"
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-2 text-xs font-medium @min-[54rem]/page:flex-initial",
+            phase === "paired" && "text-success",
+            phase === "unavailable" && "text-destructive",
+          )}
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "size-2 shrink-0 rounded-full bg-muted-foreground",
+              phase === "paired" && "bg-success",
+              phase === "awaitingCode" && "bg-amber-500",
+              phase === "unavailable" && "bg-destructive",
+            )}
+          />
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            {text[phase]}
+            {phase === "unavailable" && state?.error && (
+              <span className="block text-xs text-muted-foreground">
+                {state.error}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+      {phase === "awaitingCode" && <PairingCode run={run} pending={pending} />}
+      <div className="flex shrink-0 items-center gap-1 @max-[54rem]/page:ml-auto">
         {phase === "unpaired" && (
           <Button
             disabled={busy}

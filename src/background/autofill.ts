@@ -39,6 +39,7 @@ import { rememberRegistration } from "./registration-draft"
 import { registrationPreview, rememberAlias } from "./signup"
 import { isPaused } from "./site-pause"
 import { recordSiteUse } from "./site-pins"
+import { panelButtonState } from "./toolbar-mode"
 
 /**
  * Whether a frame may show the field icon and receive logins, given its URL and the settings. A
@@ -101,6 +102,7 @@ export async function contentConfig(
   providers: Providers,
   tabId: number,
   frameId: number,
+  windowId?: number,
 ): Promise<ContentConfig> {
   const settings = await getSettings()
   const off: ContentConfig = {
@@ -114,6 +116,12 @@ export async function contentConfig(
   }
   const page = await allowedPage(tabId, frameId, settings)
   if (!page) return off
+  // The panel remains useful for setup even when no vault is active.
+  if (frameId === 0 && windowId !== undefined && settings.panelButtonEnabled) {
+    const state = await panelButtonState(windowId)
+    if (state)
+      off.panelButton = { ...state, offset: settings.panelButtonOffset }
+  }
   const site = siteSettingsFor(settings, page.hostname)
   const [available, fieldRoles, hint, disabled] = await Promise.all([
     providers.vaults(),

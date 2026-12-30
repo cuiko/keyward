@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import type { Page } from "playwright-core"
 import { expect, it } from "vitest"
+import { enableLogging } from "./enable-logging"
 import {
   type ExtensionHarness,
   launchExtension,
@@ -19,6 +20,18 @@ const password = "fixture-password"
 const itemName = "Fixture activity item"
 const privateQuery = "private-search-fixture"
 const host = "127.0.0.1"
+
+async function openLog(extension: ExtensionHarness) {
+  const page = await enableLogging(extension)
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: /^(Logs|日志)$/ })
+    .click()
+  await page
+    .getByRole("button", { name: /^(Stop recording|停止记录)$/ })
+    .waitFor()
+  return page
+}
 
 async function capture(page: Page, name: string) {
   await page.evaluate(async () => {
@@ -100,521 +113,552 @@ async function copyReport(page: Page) {
   return report
 }
 
-it.skipIf(debug)(
-  "keeps the diagnostics page out of release builds",
-  async () => {
-    const extension = await launchExtension()
-    try {
-      await extension.clearStorage()
-      const page = await extension.openExtensionPage(path)
-      await page
-        .getByRole("heading", { name: "Vaults", exact: true })
-        .waitFor({ timeout: 4000 })
-      expect(await page.locator('a[href="#diagnostics"]').count()).toBe(0)
-      expect(
-        await page
-          .getByRole("button", { name: /^(Start|Stop) recording$/ })
-          .count(),
-      ).toBe(0)
-    } finally {
-      await extension.close()
-    }
-  },
-)
-
-it.runIf(debug)(
-  "records activity away from settings and exports a frozen, redacted report",
-  async ({ onTestFinished }) => {
-    const site = await startTestSite()
-    onTestFinished(() => site.close())
-    const server = await startMockBitwarden()
-    onTestFinished(() => server.close())
-    const extension = await launchExtension({ showsScrollbars: true })
-    onTestFinished(() => extension.close())
-    const origin = site.origin.replace("localhost", host)
-    server.reset({
-      ciphers: [
-        {
-          Id: "fixture-item-id",
-          Type: 1,
-          Edit: true,
-          Reprompt: 0,
-          Name: server.encrypt(itemName),
-          Login: {
-            Username: server.encrypt(username),
-            Password: server.encrypt(password),
-            Uris: [{ Uri: server.encrypt(origin), Match: null }],
-          },
-        },
-      ],
-    })
-    await extension.seedBitwarden({
-      server,
-      name: "Fixture vault",
-      settings: { theme: "light" },
-    })
+it("keeps logs off until explicitly enabled and hides settings without resetting them", async () => {
+  const extension = await launchExtension()
+  try {
+    await extension.clearStorage()
     const page = await extension.openExtensionPage(path)
-    page.setDefaultTimeout(5000)
-    await page.setViewportSize({ width: 1440, height: 900 })
-    const heading = page.getByRole("heading", {
-      name: "Extension debug",
-      exact: true,
-    })
-    const toggle = page.getByRole("button", {
-      name: /^(Start|Stop) recording$/,
-    })
-    const rows = page.locator("[data-activity-row]")
-    const operation = (name: string) => rows.filter({ hasText: name })
-    const search = page.getByRole("textbox", { name: "Filter activity" })
-    const recording = () => toggle.getAttribute("aria-pressed")
-
-    await heading.waitFor()
-    await expect.poll(recording).toBe("true")
+    await page
+      .getByRole("heading", { name: "General", exact: true })
+      .waitFor({ timeout: 4000 })
+    expect(await page.locator('a[href="#diagnostics"]').count()).toBe(0)
+    expect(
+      await page
+        .getByRole("button", { name: /^(Start|Stop) recording$/ })
+        .count(),
+    ).toBe(0)
+    const toggle = page.getByRole("switch", { name: "Enable logging" })
+    const size = page.getByRole("combobox", { name: "Size limit" })
+    const logs = page.getByRole("link", { name: "Logs", exact: true })
+    expect(await toggle.getAttribute("aria-checked")).toBe("false")
+    expect(await size.count()).toBe(0)
     await toggle.click()
-    await expect.poll(recording).toBe("false")
-    if (await rows.count()) {
-      await page.getByRole("button", { name: "Clear log", exact: true }).click()
-      await expect.poll(() => rows.count()).toBe(0)
+    await logs.waitFor()
+    await expect.poll(() => size.textContent()).toContain("5 MiB")
+    for (const [name, option] of [
+      ["Log level", "ERROR"],
+      ["Size limit", "10 MiB"],
+      ["Auto-stop", "After 15 minutes"],
+    ] as const) {
+      await page.getByRole("combobox", { name }).click()
+      await page.getByRole("option", { name: option, exact: true }).click()
     }
-    expect(await page.getByRole("switch").count()).toBe(0)
-    expect(
-      await page.getByRole("button", { name: "Download log" }).isDisabled(),
-    ).toBe(true)
-    const localPage = await extension.context.newPage()
-    const loginUrl = `${origin}/login`
-    await localPage.goto(
-      `${loginUrl}?marker=private-path-fixture#private-fragment`,
-      {
-        waitUntil: "networkidle",
-      },
-    )
-    await visitPopup(extension, localPage)
+    const other = await extension.openExtensionPage(path)
+    await other.getByRole("button", { name: "Stop recording" }).waitFor()
     await page.bringToFront()
-    expect(await rows.count()).toBe(0)
-    await capture(page, "empty")
-
     await toggle.click()
-    await expect.poll(recording).toBe("true")
-    await page.getByRole("link", { name: "General", exact: true }).click()
-    await page.getByRole("heading", { name: "General", exact: true }).waitFor()
-    await visitPopup(extension, localPage, server)
-    await page.bringToFront()
-    await page.getByRole("link", { name: "Extension debug" }).click()
-    await heading.waitFor()
-    await expect.poll(recording).toBe("true")
-    await operation("vault.match").filter({ hasText: host }).first().waitFor()
-    await operation("vault.sync").first().waitFor()
-    await operation("popup.search").first().waitFor()
-    const state = operation("popup.state").first()
-    await state.waitFor()
-    await toggle.click()
-    await expect.poll(recording).toBe("false")
-    const count = await rows.count()
-    await capture(page, "activity")
-    const allFields = page.getByRole("button", {
-      name: "All fields",
-      exact: true,
-    })
-    await allFields.click()
-    expect(await allFields.getAttribute("aria-pressed")).toBe("true")
-    await capture(page, "verbose")
-    await allFields.click()
-    if ((await state.getAttribute("aria-expanded")) !== "true")
-      await state.click()
-    expect(await state.getAttribute("aria-expanded")).toBe("true")
-    const inspector = page.getByRole("region", { name: "Details" })
-    const fields = inspector.getByRole("tab", { name: "Fields" })
-    await inspector
-      .getByRole("heading", { name: "Request", exact: true })
-      .waitFor()
-    await inspector
-      .getByRole("heading", { name: "Response", exact: true })
-      .waitFor()
-    expect(await inspector.textContent()).toContain(loginUrl)
-    await capture(page, "detail")
-    await inspector.getByRole("tab", { name: "JSON" }).click()
-    const stateJson = (await page.locator("section pre").textContent()) ?? ""
-    expect(JSON.parse(stateJson)).toMatchObject({
-      operation: "popup.state",
-      result: { url: loginUrl },
-    })
-    expect(stateJson).not.toMatch(/private-path-fixture|private-fragment/)
-    await capture(page, "json")
-    await fields.click()
-    await page.getByRole("button", { name: /Related requests/ }).click()
-    expect(await operation("popup.state").count()).toBe(1)
-    expect(await operation("vault.match").count()).toBe(1)
-    const related = JSON.parse(await copyReport(page)).entries
-    expect(related).toHaveLength(3)
-    const parent = related.find(
-      (item: { operation: string }) => item.operation === "popup.state",
-    )
-    expect(related).toContainEqual(
-      expect.objectContaining({
-        operation: "vault.match",
-        parentId: parent.id,
-      }),
-    )
-    const lookup = operation("vault.lookup").first()
-    await lookup.click()
-    await inspector.locator("dd").filter({ hasText: username }).waitFor()
-    await capture(page, "lookup")
-    await page.setViewportSize({ width: 390, height: 844 })
-    await capture(page, "lookup-narrow")
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await lookup.press("ArrowUp")
-    const middle = operation("vault.match").first()
-    await expect.poll(() => middle.getAttribute("aria-expanded")).toBe("true")
-    await middle.press("ArrowDown")
-    await expect.poll(() => lookup.getAttribute("aria-expanded")).toBe("true")
-    await inspector.getByRole("tab", { name: "JSON" }).click()
-    await page.keyboard.press("Escape")
-    await expect.poll(() => lookup.getAttribute("aria-expanded")).toBe("false")
-    expect(
-      await lookup.evaluate((item) => item === document.activeElement),
-    ).toBe(true)
-    expect(related[2]).toMatchObject({
-      operation: "vault.lookup",
-      parentId: related[1].id,
-      source: "bitwarden",
-      result: { candidates: 1, matches: 1, cacheHit: expect.any(Boolean) },
-    })
-    expect(JSON.stringify(related)).not.toContain(username)
-    expect(JSON.stringify(related)).not.toContain(loginUrl)
-    expect(parent.result.url).toBe("[REDACTED]")
-    await page.getByRole("button", { name: "Copy log", exact: true }).click()
-    const lines = await page.locator("body").getAttribute("data-report")
-    expect(lines?.split("\n")).toHaveLength(3)
-    expect(lines).toContain("vault.lookup")
-    expect(lines).not.toContain(username)
-    expect(lines).not.toContain(host)
-    expect(lines).not.toMatch(/\/login|private-path-fixture|private-fragment/)
-    await page.evaluate(() => {
-      Reflect.deleteProperty(navigator.clipboard, "writeText")
-    })
-    await search.fill("vault.match")
-    await expect
-      .poll(() => rows.filter({ hasNotText: "vault.match" }).count())
-      .toBe(0)
-    await operation("vault.match").first().waitFor()
-    await page.setViewportSize({ width: 390, height: 840 })
-    await capture(page, "filtered-narrow")
-    await search.fill("")
-    await expect.poll(() => rows.count()).toBe(count)
-    await capture(page, "narrow")
-    await page.setViewportSize({ width: 1440, height: 900 })
-
-    await visitPopup(extension, localPage)
-    await page.bringToFront()
+    await logs.waitFor({ state: "hidden" })
+    expect(await size.count()).toBe(0)
+    await other.getByRole("switch", { name: "Enable logging" }).waitFor()
     await page.reload()
-    await state.waitFor()
-    expect(await recording()).toBe("false")
-    expect(await rows.count()).toBe(count)
-    const report = await copyReport(page)
-    for (const value of [
-      host,
-      "private-path-fixture",
-      "private-fragment",
-      "/login",
-      privateQuery,
-      username,
-      password,
-      itemName,
-      "fixture-item-id",
-      "Fixture vault",
-      server.email,
-      server.userId,
-      "e2e-token",
-      "mock-refresh-token",
-    ])
-      expect(report).not.toContain(value)
-    const parsed = JSON.parse(report)
-    expect(parsed.version).toEqual(expect.any(String))
-    expect(parsed.entries).toHaveLength(count)
-    expect(parsed.entries).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          operation: "popup.state",
-          status: "ok",
-          result: expect.objectContaining({ vaults: 1 }),
-        }),
-        expect.objectContaining({
-          operation: "vault.match",
-          site: expect.stringMatching(/^site-\d+$/),
-        }),
-        expect.objectContaining({
-          operation: "popup.search",
-          params: expect.objectContaining({ hasQuery: true }),
-        }),
-        expect.objectContaining({
-          channel: "http",
-          source: "bitwarden",
-          operation: "vault.sync",
-          status: "ok",
-        }),
-      ]),
-    )
+    await toggle.waitFor()
+    expect(await logs.count()).toBe(0)
+    await toggle.press("Space")
+    await logs.waitFor()
+    expect(await size.textContent()).toContain("10 MiB")
+    expect(
+      await page.getByRole("combobox", { name: "Auto-stop" }).textContent(),
+    ).toContain("After 15 minutes")
+    expect(
+      await page.getByRole("combobox", { name: "Log level" }).textContent(),
+    ).toContain("ERROR")
+  } finally {
+    await extension.close()
+  }
+})
 
-    await page
-      .getByRole("button", { name: "Preview report", exact: true })
-      .click()
-    await page
-      .getByText(/site-\d+/)
-      .first()
-      .waitFor()
-    await capture(page, "report")
-    await page.keyboard.press("Escape")
+it("records activity away from settings and exports a frozen, redacted report", async ({
+  onTestFinished,
+}) => {
+  const site = await startTestSite()
+  onTestFinished(() => site.close())
+  const server = await startMockBitwarden()
+  onTestFinished(() => server.close())
+  const extension = await launchExtension({ showsScrollbars: true })
+  onTestFinished(() => extension.close())
+  const origin = site.origin.replace("localhost", host)
+  server.reset({
+    ciphers: [
+      {
+        Id: "fixture-item-id",
+        Type: 1,
+        Edit: true,
+        Reprompt: 0,
+        Name: server.encrypt(itemName),
+        Login: {
+          Username: server.encrypt(username),
+          Password: server.encrypt(password),
+          Uris: [{ Uri: server.encrypt(origin), Match: null }],
+        },
+      },
+    ],
+  })
+  await extension.seedBitwarden({
+    server,
+    name: "Fixture vault",
+    settings: { theme: "light" },
+  })
+  const page = await openLog(extension)
+  page.setDefaultTimeout(5000)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const heading = page.getByRole("heading", {
+    name: "Logs",
+    exact: true,
+  })
+  const toggle = page.getByRole("button", {
+    name: /^(Start|Stop) recording$/,
+  })
+  const rows = page.locator("[data-activity-row]")
+  const operation = (name: string) => rows.filter({ hasText: name })
+  const search = page.getByRole("textbox", { name: "Filter activity" })
+  const recording = () => toggle.getAttribute("aria-pressed")
+
+  await heading.waitFor()
+  await expect.poll(recording).toBe("true")
+  await toggle.click()
+  await expect.poll(recording).toBe("false")
+  if (await rows.count()) {
     await page.getByRole("button", { name: "Clear log", exact: true }).click()
     await expect.poll(() => rows.count()).toBe(0)
-    expect(await recording()).toBe("false")
-  },
-)
+  }
+  expect(await page.getByRole("switch").count()).toBe(0)
+  expect(
+    await page.getByRole("button", { name: "Download log" }).isDisabled(),
+  ).toBe(true)
+  const localPage = await extension.context.newPage()
+  const loginUrl = `${origin}/login`
+  await localPage.goto(
+    `${loginUrl}?marker=private-path-fixture#private-fragment`,
+    {
+      waitUntil: "networkidle",
+    },
+  )
+  await visitPopup(extension, localPage)
+  await page.bringToFront()
+  expect(await rows.count()).toBe(0)
+  await capture(page, "empty")
 
-it.runIf(debug)(
-  "records before the first visit, remembers log settings and respects a stop after clearing and restarting",
-  async ({ onTestFinished }) => {
-    const extension = await launchExtension()
-    onTestFinished(() => extension.close())
-    await extension.clearStorage({ theme: "light", appleEnabled: false })
-    const popup = await extension.openExtensionPage("popup.html")
-    await popup.waitForLoadState("networkidle")
-    const page = await extension.openExtensionPage(path)
-    page.setDefaultTimeout(5000)
-    const settings = page.getByRole("button", { name: "Log settings" })
-    const button = (name: string) =>
-      page.getByRole("button", { name, exact: true })
-    const rows = page.locator("[data-activity-row]")
-    await rows.filter({ hasText: "popup.state" }).first().waitFor()
-    await button("Stop recording").click()
-    await button("Start recording").waitFor()
-    expect(await settings.textContent()).toContain("/ 5 MiB")
-    await settings.click()
-    const dialog = page.getByRole("dialog", { name: "Log settings" })
-    const limit = dialog.getByRole("combobox", { name: "Size limit" })
-    expect(await limit.textContent()).toContain("5 MiB (default)")
-    expect(await button("Apply").isDisabled()).toBe(true)
-    await limit.click()
-    const options = page.getByRole("option")
-    await expect
-      .poll(() => options.allTextContents())
-      .toEqual(["1 MiB", "2 MiB", "5 MiB (default)", "10 MiB", "20 MiB"])
-    await page.getByRole("option", { name: "2 MiB", exact: true }).click()
-    await button("Cancel").click()
-    expect(await settings.textContent()).toContain("/ 5 MiB")
-    await settings.click()
-    expect(await limit.textContent()).toContain("5 MiB (default)")
-    await limit.click()
-    await page.getByRole("option", { name: "10 MiB", exact: true }).click()
-    await capture(page, "log-settings")
-    await page.setViewportSize({ width: 360, height: 640 })
-    await capture(page, "log-settings-narrow")
-    await button("Apply").click()
-    await expect.poll(() => settings.textContent()).toContain("/ 10 MiB")
-    await button("Clear log").click()
-    await expect.poll(() => rows.count()).toBe(0)
-    await restartWorker(extension, popup, extension.serviceWorker)
-    await page.bringToFront()
-    await button("Reconnect").click()
-    await button("Start recording").waitFor()
-    expect(await settings.textContent()).toContain("0 B / 10 MiB")
-    await page.reload()
-    await button("Start recording").waitFor()
-    expect(await settings.textContent()).toContain("0 B / 10 MiB")
-    await button("Start recording").click()
-    await button("Stop recording").waitFor()
-    await popup.reload()
-    await rows.filter({ hasText: "popup.state" }).first().waitFor()
-  },
-)
+  await toggle.click()
+  await expect.poll(recording).toBe("true")
+  await page.getByRole("link", { name: "General", exact: true }).click()
+  await page.getByRole("heading", { name: "General", exact: true }).waitFor()
+  await visitPopup(extension, localPage, server)
+  await page.bringToFront()
+  await page.getByRole("link", { name: "Logs", exact: true }).click()
+  await heading.waitFor()
+  await expect.poll(recording).toBe("true")
+  await operation("vault.match").filter({ hasText: host }).first().waitFor()
+  await operation("vault.sync").first().waitFor()
+  await operation("popup.search").first().waitFor()
+  const state = operation("popup.state").first()
+  await state.waitFor()
+  await toggle.click()
+  await expect.poll(recording).toBe("false")
+  const count = await rows.count()
+  await capture(page, "activity")
+  const allFields = page.getByRole("button", {
+    name: "All fields",
+    exact: true,
+  })
+  await allFields.click()
+  expect(await allFields.getAttribute("aria-pressed")).toBe("true")
+  await capture(page, "verbose")
+  await allFields.click()
+  if ((await state.getAttribute("aria-expanded")) !== "true")
+    await state.click()
+  expect(await state.getAttribute("aria-expanded")).toBe("true")
+  const inspector = page.getByRole("region", { name: "Details" })
+  const fields = inspector.getByRole("tab", { name: "Fields" })
+  await inspector
+    .getByRole("heading", { name: "Request", exact: true })
+    .waitFor()
+  await inspector
+    .getByRole("heading", { name: "Response", exact: true })
+    .waitFor()
+  expect(await inspector.textContent()).toContain(loginUrl)
+  await capture(page, "detail")
+  await inspector.getByRole("tab", { name: "JSON" }).click()
+  const stateJson = (await page.locator("section pre").textContent()) ?? ""
+  expect(JSON.parse(stateJson)).toMatchObject({
+    operation: "popup.state",
+    result: { url: loginUrl },
+  })
+  expect(stateJson).not.toMatch(/private-path-fixture|private-fragment/)
+  await capture(page, "json")
+  await fields.click()
+  await page.getByRole("button", { name: /Related requests/ }).click()
+  expect(await operation("popup.state").count()).toBe(1)
+  expect(await operation("vault.match").count()).toBe(1)
+  const related = JSON.parse(await copyReport(page)).entries
+  expect(related).toHaveLength(3)
+  const parent = related.find(
+    (item: { operation: string }) => item.operation === "popup.state",
+  )
+  expect(related).toContainEqual(
+    expect.objectContaining({
+      operation: "vault.match",
+      parentId: parent.id,
+    }),
+  )
+  const lookup = operation("vault.lookup").first()
+  await lookup.click()
+  await inspector.locator("dd").filter({ hasText: username }).waitFor()
+  await capture(page, "lookup")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await capture(page, "lookup-narrow")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await lookup.press("ArrowUp")
+  const middle = operation("vault.match").first()
+  await expect.poll(() => middle.getAttribute("aria-expanded")).toBe("true")
+  await middle.press("ArrowDown")
+  await expect.poll(() => lookup.getAttribute("aria-expanded")).toBe("true")
+  await inspector.getByRole("tab", { name: "JSON" }).click()
+  await page.keyboard.press("Escape")
+  await expect.poll(() => lookup.getAttribute("aria-expanded")).toBe("false")
+  expect(await lookup.evaluate((item) => item === document.activeElement)).toBe(
+    true,
+  )
+  expect(related[2]).toMatchObject({
+    operation: "vault.lookup",
+    parentId: related[1].id,
+    source: "bitwarden",
+    result: { candidates: 1, matches: 1, cacheHit: expect.any(Boolean) },
+  })
+  expect(JSON.stringify(related)).not.toContain(username)
+  expect(JSON.stringify(related)).not.toContain(loginUrl)
+  expect(parent.result.url).toBe("[REDACTED]")
+  await page.getByRole("button", { name: "Copy log", exact: true }).click()
+  const lines = await page.locator("body").getAttribute("data-report")
+  expect(lines?.split("\n")).toHaveLength(3)
+  expect(lines).toContain("vault.lookup")
+  expect(lines).not.toContain(username)
+  expect(lines).not.toContain(host)
+  expect(lines).not.toMatch(/\/login|private-path-fixture|private-fragment/)
+  await page.evaluate(() => {
+    Reflect.deleteProperty(navigator.clipboard, "writeText")
+  })
+  await search.fill("vault.match")
+  await expect
+    .poll(() => rows.filter({ hasNotText: "vault.match" }).count())
+    .toBe(0)
+  await operation("vault.match").first().waitFor()
+  await page.setViewportSize({ width: 390, height: 840 })
+  await capture(page, "filtered-narrow")
+  await search.fill("")
+  await expect.poll(() => rows.count()).toBe(count)
+  await capture(page, "narrow")
+  await page.setViewportSize({ width: 1440, height: 900 })
 
-it.runIf(debug)(
-  "shares recording state, survives worker restart and clears a stale preview",
-  async ({ onTestFinished }) => {
-    const extension = await launchExtension()
-    onTestFinished(() => extension.close())
-    await extension.clearStorage({
-      theme: "dark",
-      language: "zh-CN",
-      appleEnabled: false,
-    })
-    const page = await extension.openExtensionPage(path)
-    page.setDefaultTimeout(5000)
-    await page.setViewportSize({ width: 1440, height: 900 })
-    const toggle = page.getByRole("button", { name: /^(开始|停止)记录$/ })
-    await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("true")
-    const other = await extension.openExtensionPage("popup.html")
-    await page.locator("[data-activity-row]").first().waitFor()
-    await restartWorker(extension, other, extension.serviceWorker)
-    await page.bringToFront()
-    await page.getByRole("button", { name: "重新连接" }).click()
-    await page.getByText("worker.restart", { exact: true }).first().waitFor()
-    expect(await toggle.getAttribute("aria-pressed")).toBe("true")
-    await capture(page, "zh-recording")
-    await page.getByRole("button", { name: "日志设置" }).click()
-    await page
-      .getByRole("dialog", { name: "日志设置" })
-      .getByText(/预计可保留约/)
-      .waitFor()
-    await capture(page, "zh-log-settings")
-    await page.getByRole("button", { name: "取消", exact: true }).click()
-    const second = await extension.openExtensionPage(path)
-    await expect
-      .poll(() =>
-        second
-          .getByRole("button", { name: /^(开始|停止)记录$/ })
-          .getAttribute("aria-pressed"),
-      )
-      .toBe("true")
-    await second.getByRole("button", { name: /^(开始|停止)记录$/ }).click()
-    await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("false")
-    await page.bringToFront()
-    await page.getByRole("button", { name: "预览报告" }).click()
-    const dialog = page.getByRole("dialog")
-    await dialog.waitFor()
-    await capture(page, "zh-report")
-    await second.getByRole("button", { name: "清空日志" }).click()
-    await dialog.waitFor({ state: "hidden" })
-    expect(await page.locator("[data-activity-row]").count()).toBe(0)
-  },
-)
-
-it.runIf(debug)(
-  "filters a failed Bitwarden sync and copies only the redacted HTTP error",
-  async ({ onTestFinished }) => {
-    const server = await startMockBitwarden()
-    onTestFinished(() => server.close())
-    const extension = await launchExtension()
-    onTestFinished(() => extension.close())
-    await extension.seedBitwarden({ server, name: "Private sync fixture" })
-    const page = await extension.openExtensionPage(path)
-    page.setDefaultTimeout(5000)
-    const toggle = page.getByRole("button", {
-      name: /^(Start|Stop) recording$/,
-    })
-    const rows = page.locator("[data-activity-row]")
-    const syncs = rows.filter({ hasText: "GET vault.sync" })
-    await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("true")
-
-    // Record both outcomes so an unfiltered copy cannot pass the error-only check.
-    const popup = await extension.openExtensionPage("popup.html")
-    const sync = popup.getByRole("button", { name: "Sync vaults" })
-    await sync.click()
-    await syncs.filter({ hasText: "200 · OK" }).first().waitFor()
-    server.failNext({ method: "GET", path: "/api/sync", kind: "500" })
-    await sync.click()
-    await syncs.filter({ hasText: "500 · Error" }).waitFor()
-    await popup.close()
-    await page.bringToFront()
-    await toggle.click()
-    await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("false")
-
-    const all = await rows.count()
-    const channel = page.getByRole("combobox", { name: "Channel" })
-    const errors = page.getByRole("button", { name: /^Errors \d+/ })
-    const search = page.getByRole("textbox", { name: "Filter activity" })
-    await page.keyboard.press("/")
-    const focused = () =>
-      search.evaluate((input) => document.activeElement === input)
-    await expect.poll(focused).toBe(true)
-    await page.keyboard.type("vault.sync")
-    expect(await search.inputValue()).toBe("vault.sync")
-    await expect
-      .poll(() => rows.filter({ hasNotText: "vault.sync" }).count())
-      .toBe(0)
-    expect(await syncs.count()).toBeGreaterThanOrEqual(2)
-    await page.keyboard.press("Escape")
-    expect(await search.inputValue()).toBe("")
-    expect(await focused()).toBe(true)
-    await expect.poll(() => rows.count()).toBe(all)
-    await page.keyboard.press("Escape")
-    expect(await focused()).toBe(false)
-
-    await channel.click()
-    await page.getByRole("option", { name: "HTTP", exact: true }).click()
-    expect(await rows.count()).toBeLessThan(all)
-    expect(await rows.filter({ hasNotText: "HTTP" }).count()).toBe(0)
-    expect(await syncs.count()).toBeGreaterThanOrEqual(2)
-    const successId = await syncs
-      .filter({ hasText: "200 · OK" })
-      .last()
-      .getAttribute("data-activity-row")
-    await errors.click()
-    expect(await errors.getAttribute("aria-pressed")).toBe("true")
-    expect(await syncs.filter({ hasText: "200 · OK" }).count()).toBe(0)
-    await search.fill("vault.sync")
-    await expect.poll(() => rows.count()).toBe(1)
-    expect(await rows.textContent()).toContain("500 · Error")
-    expect(await rows.getAttribute("data-level")).toBe("ERROR")
-    const failureId = await rows.getAttribute("data-activity-row")
-    await rows.click()
-    const details = page.getByRole("region", { name: "Details" })
-    // Compare against the preceding success even though the error filter hides it.
-    await details
-      .getByRole("tab", { name: `Compare with #${successId}`, exact: true })
-      .click()
-    await details
-      .getByText(`Previous call #${successId}`, { exact: true })
-      .waitFor()
-    await details
-      .getByText(`This call #${failureId}`, { exact: true })
-      .waitFor()
-    const status = details
-      .getByRole("tabpanel", { name: /Compare with/ })
-      .getByText("httpStatus", { exact: true })
-      .locator("..")
-    expect(await status.locator("span").allTextContents()).toEqual([
-      "httpStatus",
-      "200",
-      "500",
-    ])
-    await capture(page, "compare")
-    await details.getByRole("button", { name: /Related requests #/ }).click()
-    await rows.filter({ hasText: "popup.syncAll" }).waitFor()
-    expect(await search.inputValue()).toMatch(/^#\d+$/)
-    expect(await channel.textContent()).toContain("All channels")
-    expect(await errors.getAttribute("aria-pressed")).toBe("false")
-    await page.getByRole("button", { name: "Back to results" }).click()
-    expect(await search.inputValue()).toBe("vault.sync")
-    expect(await channel.textContent()).toContain("HTTP")
-    expect(await errors.getAttribute("aria-pressed")).toBe("true")
-    await expect.poll(() => rows.count()).toBe(1)
-    expect(await rows.getAttribute("data-activity-row")).toBe(failureId)
-    expect(await rows.getAttribute("aria-expanded")).toBe("true")
-
-    const report = await copyReport(page)
-    expect(JSON.parse(report).entries).toEqual([
+  await visitPopup(extension, localPage)
+  await page.bringToFront()
+  await page.reload()
+  await state.waitFor()
+  expect(await recording()).toBe("false")
+  expect(await rows.count()).toBe(count)
+  const report = await copyReport(page)
+  for (const value of [
+    host,
+    "private-path-fixture",
+    "private-fragment",
+    "/login",
+    privateQuery,
+    username,
+    password,
+    itemName,
+    "fixture-item-id",
+    "Fixture vault",
+    server.email,
+    server.userId,
+    "e2e-token",
+    "mock-refresh-token",
+  ])
+    expect(report).not.toContain(value)
+  const parsed = JSON.parse(report)
+  expect(parsed.version).toEqual(expect.any(String))
+  expect(parsed.entries).toHaveLength(count)
+  expect(parsed.entries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operation: "popup.state",
+        status: "ok",
+        result: expect.objectContaining({ vaults: 1 }),
+      }),
+      expect.objectContaining({
+        operation: "vault.match",
+        site: expect.stringMatching(/^site-\d+$/),
+      }),
+      expect.objectContaining({
+        operation: "popup.search",
+        params: expect.objectContaining({ hasQuery: true }),
+      }),
       expect.objectContaining({
         channel: "http",
         source: "bitwarden",
         operation: "vault.sync",
-        method: "GET",
-        status: "error",
-        httpStatus: 500,
-        error: "http",
+        status: "ok",
       }),
-    ])
-    for (const sensitive of [
-      server.url,
-      host,
-      server.email,
-      server.userId,
-      "Private sync fixture",
-      "e2e-token",
-      "mock-refresh-token",
-      "An error has occurred.",
-      "/api/sync",
-    ])
-      expect(report).not.toContain(sensitive)
+    ]),
+  )
 
-    await search.fill("no-such-operation")
-    await page.getByText("No matching entries", { exact: true }).waitFor()
-    await page.getByRole("button", { name: "Reset filters" }).click()
-    await expect.poll(() => rows.count()).toBe(all)
-    expect(await search.inputValue()).toBe("")
-    expect(await channel.textContent()).toContain("All channels")
-    expect(await errors.getAttribute("aria-pressed")).toBe("false")
-  },
-)
+  await page
+    .getByRole("button", { name: "Preview report", exact: true })
+    .click()
+  await page
+    .getByText(/site-\d+/)
+    .first()
+    .waitFor()
+  await capture(page, "report")
+  await page.keyboard.press("Escape")
+  await page.getByRole("button", { name: "Clear log", exact: true }).click()
+  await expect.poll(() => rows.count()).toBe(0)
+  expect(await recording()).toBe("false")
+})
+
+it("records before the first visit, remembers log settings and respects a stop after clearing and restarting", async ({
+  onTestFinished,
+}) => {
+  const extension = await launchExtension()
+  onTestFinished(() => extension.close())
+  await extension.clearStorage({ theme: "light", appleEnabled: false })
+  const page = await enableLogging(extension)
+  const popup = await extension.openExtensionPage("popup.html")
+  await popup.waitForLoadState("networkidle")
+  await page.bringToFront()
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: "Logs", exact: true })
+    .click()
+  page.setDefaultTimeout(5000)
+  const settings = page.getByRole("button", { name: "Log settings" })
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true })
+  const rows = page.locator("[data-activity-row]")
+  await rows.filter({ hasText: "popup.state" }).first().waitFor()
+  await button("Stop recording").click()
+  await button("Start recording").waitFor()
+  expect(await settings.textContent()).toContain("/ 5 MiB")
+  await settings.click()
+  const dialog = page.getByRole("dialog", { name: "Log settings" })
+  const limit = dialog.getByRole("combobox", { name: "Size limit" })
+  expect(await limit.textContent()).toContain("5 MiB (default)")
+  expect(await button("Apply").isDisabled()).toBe(true)
+  await limit.click()
+  const options = page.getByRole("option")
+  await expect
+    .poll(() => options.allTextContents())
+    .toEqual(["1 MiB", "2 MiB", "5 MiB (default)", "10 MiB", "20 MiB"])
+  await page.getByRole("option", { name: "2 MiB", exact: true }).click()
+  await button("Cancel").click()
+  expect(await settings.textContent()).toContain("/ 5 MiB")
+  await settings.click()
+  expect(await limit.textContent()).toContain("5 MiB (default)")
+  await limit.click()
+  await page.getByRole("option", { name: "10 MiB", exact: true }).click()
+  await capture(page, "log-settings")
+  await page.setViewportSize({ width: 360, height: 640 })
+  await capture(page, "log-settings-narrow")
+  await button("Apply").click()
+  await expect.poll(() => settings.textContent()).toContain("/ 10 MiB")
+  await button("Clear log").click()
+  await expect.poll(() => rows.count()).toBe(0)
+  await restartWorker(extension, popup, extension.serviceWorker)
+  await page.bringToFront()
+  await button("Reconnect").click()
+  await button("Start recording").waitFor()
+  expect(await settings.textContent()).toContain("0 B / 10 MiB")
+  await page.reload()
+  await button("Start recording").waitFor()
+  expect(await settings.textContent()).toContain("0 B / 10 MiB")
+  await button("Start recording").click()
+  await button("Stop recording").waitFor()
+  await popup.reload()
+  await rows.filter({ hasText: "popup.state" }).first().waitFor()
+})
+
+it("shares recording state, survives worker restart and clears a stale preview", async ({
+  onTestFinished,
+}) => {
+  const extension = await launchExtension()
+  onTestFinished(() => extension.close())
+  await extension.clearStorage({
+    theme: "dark",
+    language: "zh-CN",
+    appleEnabled: false,
+  })
+  const page = await openLog(extension)
+  page.setDefaultTimeout(5000)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const toggle = page.getByRole("button", { name: /^(开始|停止)记录$/ })
+  await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("true")
+  const other = await extension.openExtensionPage("popup.html")
+  await page.locator("[data-activity-row]").first().waitFor()
+  await restartWorker(extension, other, extension.serviceWorker)
+  await page.bringToFront()
+  await page.getByRole("button", { name: "重新连接" }).click()
+  await page.getByText("worker.restart", { exact: true }).first().waitFor()
+  expect(await toggle.getAttribute("aria-pressed")).toBe("true")
+  await capture(page, "zh-recording")
+  await page.getByRole("button", { name: "日志设置" }).click()
+  await page
+    .getByRole("dialog", { name: "日志设置" })
+    .getByText(/预计可保留约/)
+    .waitFor()
+  await capture(page, "zh-log-settings")
+  await page.getByRole("button", { name: "取消", exact: true }).click()
+  const second = await extension.openExtensionPage(path)
+  await expect
+    .poll(() =>
+      second
+        .getByRole("button", { name: /^(开始|停止)记录$/ })
+        .getAttribute("aria-pressed"),
+    )
+    .toBe("true")
+  await second.getByRole("button", { name: /^(开始|停止)记录$/ }).click()
+  await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("false")
+  await page.bringToFront()
+  await page.getByRole("button", { name: "预览报告" }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.waitFor()
+  await capture(page, "zh-report")
+  await second.getByRole("button", { name: "清空日志" }).click()
+  await dialog.waitFor({ state: "hidden" })
+  expect(await page.locator("[data-activity-row]").count()).toBe(0)
+})
+
+it("filters a failed Bitwarden sync and copies only the redacted HTTP error", async ({
+  onTestFinished,
+}) => {
+  const server = await startMockBitwarden()
+  onTestFinished(() => server.close())
+  const extension = await launchExtension()
+  onTestFinished(() => extension.close())
+  await extension.seedBitwarden({ server, name: "Private sync fixture" })
+  const page = await openLog(extension)
+  page.setDefaultTimeout(5000)
+  const toggle = page.getByRole("button", {
+    name: /^(Start|Stop) recording$/,
+  })
+  const rows = page.locator("[data-activity-row]")
+  const syncs = rows.filter({ hasText: "GET vault.sync" })
+  await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("true")
+
+  // Record both outcomes so an unfiltered copy cannot pass the error-only check.
+  const popup = await extension.openExtensionPage("popup.html")
+  const sync = popup.getByRole("button", { name: "Sync vaults" })
+  await sync.click()
+  await syncs.filter({ hasText: "200 · OK" }).first().waitFor()
+  server.failNext({ method: "GET", path: "/api/sync", kind: "500" })
+  await sync.click()
+  await syncs.filter({ hasText: "500 · Error" }).waitFor()
+  await popup.close()
+  await page.bringToFront()
+  await toggle.click()
+  await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("false")
+
+  const all = await rows.count()
+  const channel = page.getByRole("combobox", { name: "Channel" })
+  const errors = page.getByRole("button", { name: /^Errors \d+/ })
+  const search = page.getByRole("textbox", { name: "Filter activity" })
+  await page.keyboard.press("/")
+  const focused = () =>
+    search.evaluate((input) => document.activeElement === input)
+  await expect.poll(focused).toBe(true)
+  await page.keyboard.type("vault.sync")
+  expect(await search.inputValue()).toBe("vault.sync")
+  await expect
+    .poll(() => rows.filter({ hasNotText: "vault.sync" }).count())
+    .toBe(0)
+  expect(await syncs.count()).toBeGreaterThanOrEqual(2)
+  await page.keyboard.press("Escape")
+  expect(await search.inputValue()).toBe("")
+  expect(await focused()).toBe(true)
+  await expect.poll(() => rows.count()).toBe(all)
+  await page.keyboard.press("Escape")
+  expect(await focused()).toBe(false)
+
+  await channel.click()
+  await page.getByRole("option", { name: "HTTP", exact: true }).click()
+  expect(await rows.count()).toBeLessThan(all)
+  expect(await rows.filter({ hasNotText: "HTTP" }).count()).toBe(0)
+  expect(await syncs.count()).toBeGreaterThanOrEqual(2)
+  const successId = await syncs
+    .filter({ hasText: "200 · OK" })
+    .last()
+    .getAttribute("data-activity-row")
+  await errors.click()
+  expect(await errors.getAttribute("aria-pressed")).toBe("true")
+  expect(await syncs.filter({ hasText: "200 · OK" }).count()).toBe(0)
+  await search.fill("vault.sync")
+  await expect.poll(() => rows.count()).toBe(1)
+  expect(await rows.textContent()).toContain("500 · Error")
+  expect(await rows.getAttribute("data-level")).toBe("ERROR")
+  const failureId = await rows.getAttribute("data-activity-row")
+  await rows.click()
+  const details = page.getByRole("region", { name: "Details" })
+  // Compare against the preceding success even though the error filter hides it.
+  await details
+    .getByRole("tab", { name: `Compare with #${successId}`, exact: true })
+    .click()
+  await details
+    .getByText(`Previous call #${successId}`, { exact: true })
+    .waitFor()
+  await details.getByText(`This call #${failureId}`, { exact: true }).waitFor()
+  const status = details
+    .getByRole("tabpanel", { name: /Compare with/ })
+    .getByText("httpStatus", { exact: true })
+    .locator("..")
+  expect(await status.locator("span").allTextContents()).toEqual([
+    "httpStatus",
+    "200",
+    "500",
+  ])
+  await capture(page, "compare")
+  await details.getByRole("button", { name: /Related requests #/ }).click()
+  await rows.filter({ hasText: "popup.syncAll" }).waitFor()
+  expect(await search.inputValue()).toMatch(/^#\d+$/)
+  expect(await channel.textContent()).toContain("All channels")
+  expect(await errors.getAttribute("aria-pressed")).toBe("false")
+  await page.getByRole("button", { name: "Back to results" }).click()
+  expect(await search.inputValue()).toBe("vault.sync")
+  expect(await channel.textContent()).toContain("HTTP")
+  expect(await errors.getAttribute("aria-pressed")).toBe("true")
+  await expect.poll(() => rows.count()).toBe(1)
+  expect(await rows.getAttribute("data-activity-row")).toBe(failureId)
+  expect(await rows.getAttribute("aria-expanded")).toBe("true")
+
+  const report = await copyReport(page)
+  expect(JSON.parse(report).entries).toEqual([
+    expect.objectContaining({
+      channel: "http",
+      source: "bitwarden",
+      operation: "vault.sync",
+      method: "GET",
+      status: "error",
+      httpStatus: 500,
+      error: "http",
+    }),
+  ])
+  for (const sensitive of [
+    server.url,
+    host,
+    server.email,
+    server.userId,
+    "Private sync fixture",
+    "e2e-token",
+    "mock-refresh-token",
+    "An error has occurred.",
+    "/api/sync",
+  ])
+    expect(report).not.toContain(sensitive)
+
+  await search.fill("no-such-operation")
+  await page.getByText("No matching entries", { exact: true }).waitFor()
+  await page.getByRole("button", { name: "Reset filters" }).click()
+  await expect.poll(() => rows.count()).toBe(all)
+  expect(await search.inputValue()).toBe("")
+  expect(await channel.textContent()).toContain("All channels")
+  expect(await errors.getAttribute("aria-pressed")).toBe("false")
+})
 
 it.runIf(debug)(
   "shows and exports the disabled Apple session state without starting pairing",
@@ -643,7 +687,7 @@ it.runIf(debug)(
     await extension.serviceWorker.evaluate(() =>
       performance.clearMarks("unexpected-native-connection"),
     )
-    const page = await extension.openExtensionPage(path)
+    const page = await openLog(extension)
     page.setDefaultTimeout(5000)
     const toggle = page.getByRole("button", { name: /^(开始|停止)记录$/ })
     await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("true")
@@ -654,7 +698,7 @@ it.runIf(debug)(
     await page.getByRole("link", { name: "协议调试" }).click()
     await page.getByText("Passwords 已关闭，请在密码库中启用。").waitFor()
     expect(await page.getByRole("button", { name: "开始配对" }).count()).toBe(0)
-    await page.getByRole("link", { name: "插件调试" }).click()
+    await page.getByRole("link", { name: "日志" }).click()
 
     const rows = page.locator("[data-activity-row]")
     expect(scripts).toEqual([])
@@ -717,7 +761,8 @@ it.runIf(debug)(
     const login = { username, password, site: host }
     helper.logins = [login, { ...login }]
     await extension.clearStorage({ language: "en", appleEnabled: true })
-    const page = await extension.openExtensionPage("options.html#debug")
+    const page = await enableLogging(extension)
+    await page.getByRole("link", { name: "Protocol debug" }).click()
     page.setDefaultTimeout(5000)
     await page.getByRole("button", { name: "Start pairing" }).click()
     const pin = page.getByLabel("Pairing code", { exact: true })
@@ -729,7 +774,7 @@ it.runIf(debug)(
       waitUntil: "networkidle",
     })
     await page.bringToFront()
-    await page.getByRole("link", { name: "Extension debug" }).click()
+    await page.getByRole("link", { name: "Logs", exact: true }).click()
     const toggle = page.getByRole("button", {
       name: /^(Start|Stop) recording$/,
     })
@@ -872,207 +917,201 @@ it.runIf(debug)(
   },
 )
 
-it.runIf(debug)(
-  "explains why a locked vault skipped matching directly in the log and in copied text",
-  async ({ onTestFinished }) => {
-    const extension = await launchExtension()
-    onTestFinished(() => extension.close())
-    const site = await startTestSite()
-    onTestFinished(() => site.close())
-    const server = await startMockBitwarden()
-    onTestFinished(() => server.close())
-    await extension.seedBitwarden({
-      server,
-      name: "Fixture locked vault",
-      unlocked: false,
-      settings: { language: "zh-CN", theme: "dark" },
+it("explains why a locked vault skipped matching directly in the log and in copied text", async ({
+  onTestFinished,
+}) => {
+  const extension = await launchExtension()
+  onTestFinished(() => extension.close())
+  const site = await startTestSite()
+  onTestFinished(() => site.close())
+  const server = await startMockBitwarden()
+  onTestFinished(() => server.close())
+  await extension.seedBitwarden({
+    server,
+    name: "Fixture locked vault",
+    unlocked: false,
+    settings: { language: "zh-CN", theme: "dark" },
+  })
+  const page = await openLog(extension)
+  page.setDefaultTimeout(6000)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const toggle = page.getByRole("button", { name: /^(开始|停止)记录$/ })
+  await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("true")
+  const local = await extension.context.newPage()
+  await local.goto(`${site.origin}/login`, { waitUntil: "networkidle" })
+  const popup = await openPopupWindow(extension, "popup.html", 380, 600)
+  const logs = page.locator("[data-activity-row]")
+  const locked = logs.filter({ hasText: "密码库已锁定" })
+  await locked.first().waitFor()
+  await logs.filter({ hasText: "popup.state" }).first().waitFor()
+  await popup.close()
+  await page.bringToFront()
+  await toggle.click()
+  await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("false")
+  await capture(page, "zh-locked")
+  await locked.first().click()
+  await capture(page, "zh-dark-detail")
+  await page.getByRole("button", { name: "收起详情" }).click()
+  await page.getByRole("button", { name: /^警告/ }).click()
+  await locked.first().waitFor()
+  expect(await logs.filter({ hasNotText: "WARN" }).count()).toBe(0)
+  expect(await locked.first().getAttribute("aria-expanded")).toBe("false")
+  await page.getByRole("textbox", { name: "筛选日志" }).fill("锁定")
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async (value: string) => {
+        document.body.dataset.plain = value
+      },
     })
-    const page = await extension.openExtensionPage(path)
-    page.setDefaultTimeout(6000)
-    await page.setViewportSize({ width: 1440, height: 900 })
-    const toggle = page.getByRole("button", { name: /^(开始|停止)记录$/ })
-    await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("true")
-    const local = await extension.context.newPage()
-    await local.goto(`${site.origin}/login`, { waitUntil: "networkidle" })
-    const popup = await openPopupWindow(extension, "popup.html", 380, 600)
-    const logs = page.locator("[data-activity-row]")
-    const locked = logs.filter({ hasText: "密码库已锁定" })
-    await locked.first().waitFor()
-    await logs.filter({ hasText: "popup.state" }).first().waitFor()
-    await popup.close()
-    await page.bringToFront()
-    await toggle.click()
-    await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("false")
-    await capture(page, "zh-locked")
-    await locked.first().click()
-    await capture(page, "zh-dark-detail")
-    await page.getByRole("button", { name: "收起详情" }).click()
-    await page.getByRole("button", { name: /^警告/ }).click()
-    await locked.first().waitFor()
-    expect(await logs.filter({ hasNotText: "WARN" }).count()).toBe(0)
-    expect(await locked.first().getAttribute("aria-expanded")).toBe("false")
-    await page.getByRole("textbox", { name: "筛选日志" }).fill("锁定")
-    await page.evaluate(() => {
-      Object.defineProperty(navigator.clipboard, "writeText", {
-        configurable: true,
-        value: async (value: string) => {
-          document.body.dataset.plain = value
-        },
-      })
-    })
-    await page.getByRole("button", { name: "复制日志", exact: true }).click()
-    const plain = await page.locator("body").getAttribute("data-plain")
-    expect(plain).toContain("WARN")
-    expect(plain).toContain("未查询登录项")
-    expect(plain).toContain("queried=0")
-    expect(plain).toContain("site-1")
-    expect(plain).not.toContain("localhost")
-    expect(plain).not.toContain("Fixture locked vault")
-  },
-)
+  })
+  await page.getByRole("button", { name: "复制日志", exact: true }).click()
+  const plain = await page.locator("body").getAttribute("data-plain")
+  expect(plain).toContain("WARN")
+  expect(plain).toContain("未查询登录项")
+  expect(plain).toContain("queried=0")
+  expect(plain).toContain("site-1")
+  expect(plain).not.toContain("localhost")
+  expect(plain).not.toContain("Fixture locked vault")
+})
 
-it.runIf(debug)(
-  "shows fill details locally and masks credentials, sites and menu tokens in both copies",
-  async ({ onTestFinished }) => {
-    const site = await startTestSite()
-    onTestFinished(() => site.close())
-    const server = await startMockBitwarden()
-    onTestFinished(() => server.close())
-    const extension = await launchExtension()
-    onTestFinished(() => extension.close())
-    const origin = site.origin.replace("localhost", host)
-    server.addLogin({ username, password, uri: origin })
-    await extension.seedBitwarden({
-      server,
-      settings: { autoSubmit: false, appleEnabled: false },
-    })
+it("shows fill details locally and masks credentials, sites and menu tokens in both copies", async ({
+  onTestFinished,
+}) => {
+  const site = await startTestSite()
+  onTestFinished(() => site.close())
+  const server = await startMockBitwarden()
+  onTestFinished(() => server.close())
+  const extension = await launchExtension()
+  onTestFinished(() => extension.close())
+  const origin = site.origin.replace("localhost", host)
+  server.addLogin({ username, password, uri: origin })
+  await extension.seedBitwarden({
+    server,
+    settings: { autoSubmit: false, appleEnabled: false },
+  })
 
-    const page = await extension.openExtensionPage(path)
-    page.setDefaultTimeout(6000)
-    const toggle = page.getByRole("button", {
-      name: /^(Start|Stop) recording$/,
-    })
-    await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("true")
-    const local = await extension.context.newPage()
-    local.setDefaultTimeout(6000)
-    await local.goto(`${origin}/login`, { waitUntil: "networkidle" })
-    // Guard the local form as well as checking that the fill disabled submission.
-    await local.evaluate(() => {
-      document.addEventListener(
-        "submit",
-        (event) => {
-          event.preventDefault()
-          event.stopImmediatePropagation()
-          document.body.dataset.submitted = "true"
-        },
-        true,
-      )
-    })
-    await local.locator("#password").click()
-    const menu = local.frameLocator('iframe[src*="inline-menu.html"]')
-    await menu.getByRole("menuitem").filter({ hasText: username }).click()
-    await expect
-      .poll(() => local.locator("#password").inputValue())
-      .toBe(password)
-    expect(await local.locator("#username").inputValue()).toBe(username)
-    await menu.owner().waitFor({ state: "detached" })
+  const page = await openLog(extension)
+  page.setDefaultTimeout(6000)
+  const toggle = page.getByRole("button", {
+    name: /^(Start|Stop) recording$/,
+  })
+  await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("true")
+  const local = await extension.context.newPage()
+  local.setDefaultTimeout(6000)
+  await local.goto(`${origin}/login`, { waitUntil: "networkidle" })
+  // Guard the local form as well as checking that the fill disabled submission.
+  await local.evaluate(() => {
+    document.addEventListener(
+      "submit",
+      (event) => {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        document.body.dataset.submitted = "true"
+      },
+      true,
+    )
+  })
+  await local.locator("#password").click()
+  const menu = local.frameLocator('iframe[src*="inline-menu.html"]')
+  await menu.getByRole("menuitem").filter({ hasText: username }).click()
+  await expect
+    .poll(() => local.locator("#password").inputValue())
+    .toBe(password)
+  expect(await local.locator("#username").inputValue()).toBe(username)
+  await menu.owner().waitFor({ state: "detached" })
 
-    await page.bringToFront()
-    const rows = page.locator("[data-activity-row]")
-    const fill = rows.filter({ hasText: /\[background\/page\]\s+fill\s+#/ })
-    const close = rows
-      .filter({ hasText: "content.closeMenu" })
-      .filter({ hasText: "hasMenuToken=true" })
-      .first()
-    await page.getByRole("button", { name: "All fields", exact: true }).click()
-    await close.filter({ hasText: "dismissed=" }).waitFor()
-    await fill.waitFor()
-    await toggle.click()
-    await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("false")
-    expect(
-      await local.locator("body").getAttribute("data-submitted"),
-    ).toBeNull()
-    expect(await fill.textContent()).toContain(username)
-    expect(await fill.textContent()).toContain(host)
-    expect(await fill.textContent()).not.toContain(password)
+  await page.bringToFront()
+  const rows = page.locator("[data-activity-row]")
+  const fill = rows.filter({ hasText: /\[background\/page\]\s+fill\s+#/ })
+  const close = rows
+    .filter({ hasText: "content.closeMenu" })
+    .filter({ hasText: "hasMenuToken=true" })
+    .first()
+  await page.getByRole("button", { name: "All fields", exact: true }).click()
+  await close.filter({ hasText: "dismissed=" }).waitFor()
+  await fill.waitFor()
+  await toggle.click()
+  await expect.poll(() => toggle.getAttribute("aria-pressed")).toBe("false")
+  expect(await local.locator("body").getAttribute("data-submitted")).toBeNull()
+  expect(await fill.textContent()).toContain(username)
+  expect(await fill.textContent()).toContain(host)
+  expect(await fill.textContent()).not.toContain(password)
 
-    const details = page.locator("section pre")
-    await fill.click()
-    const inspector = page.getByRole("region", { name: "Details" })
-    expect(await inspector.textContent()).toContain("[PASSWORD]")
-    expect(await inspector.textContent()).toContain(username)
-    expect(await inspector.textContent()).not.toContain(password)
-    await capture(page, "fill")
-    await inspector.getByRole("tab", { name: "JSON" }).click()
-    const fillJson = (await details.textContent()) ?? ""
-    expect(JSON.parse(fillJson)).toMatchObject({
-      channel: "page",
-      operation: "fill",
-      status: "ok",
-      host,
-      params: { username, password: "[PASSWORD]", autoSubmit: false, origin },
-    })
-    expect(fillJson).not.toContain(password)
-    await close.click()
-    await inspector.getByRole("tab", { name: "JSON" }).click()
-    const closeJson = (await details.textContent()) ?? ""
-    const closed = JSON.parse(closeJson)
-    expect(closed).toMatchObject({
+  const details = page.locator("section pre")
+  await fill.click()
+  const inspector = page.getByRole("region", { name: "Details" })
+  expect(await inspector.textContent()).toContain("[PASSWORD]")
+  expect(await inspector.textContent()).toContain(username)
+  expect(await inspector.textContent()).not.toContain(password)
+  await capture(page, "fill")
+  await inspector.getByRole("tab", { name: "JSON" }).click()
+  const fillJson = (await details.textContent()) ?? ""
+  expect(JSON.parse(fillJson)).toMatchObject({
+    channel: "page",
+    operation: "fill",
+    status: "ok",
+    host,
+    params: { username, password: "[PASSWORD]", autoSubmit: false, origin },
+  })
+  expect(fillJson).not.toContain(password)
+  await close.click()
+  await inspector.getByRole("tab", { name: "JSON" }).click()
+  const closeJson = (await details.textContent()) ?? ""
+  const closed = JSON.parse(closeJson)
+  expect(closed).toMatchObject({
+    operation: "content.closeMenu",
+    status: "ok",
+    params: { hasMenuToken: true },
+    result: { dismissed: expect.any(Boolean) },
+  })
+  expect(closed.params).not.toHaveProperty("token")
+  // Menu tokens are UUIDs. The test never needs to read a live token.
+  const uuid = /[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i
+  expect(closeJson).not.toMatch(uuid)
+
+  const report = await copyReport(page)
+  const exported = JSON.parse(report).entries
+  expect(exported).toContainEqual(
+    expect.objectContaining({
       operation: "content.closeMenu",
-      status: "ok",
-      params: { hasMenuToken: true },
-      result: { dismissed: expect.any(Boolean) },
-    })
-    expect(closed.params).not.toHaveProperty("token")
-    // Menu tokens are UUIDs. The test never needs to read a live token.
-    const uuid = /[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i
-    expect(closeJson).not.toMatch(uuid)
-
-    const report = await copyReport(page)
-    const exported = JSON.parse(report).entries
-    expect(exported).toContainEqual(
-      expect.objectContaining({
-        operation: "content.closeMenu",
-        params: expect.objectContaining({ hasMenuToken: true }),
-        result: expect.objectContaining({ dismissed: closed.result.dismissed }),
+      params: expect.objectContaining({ hasMenuToken: true }),
+      result: expect.objectContaining({ dismissed: closed.result.dismissed }),
+    }),
+  )
+  expect(exported).toContainEqual(
+    expect.objectContaining({
+      operation: "fill",
+      site: expect.stringMatching(/^site-\d+$/),
+      params: expect.objectContaining({
+        username: "[USERNAME]",
+        password: "[PASSWORD]",
       }),
-    )
-    expect(exported).toContainEqual(
-      expect.objectContaining({
-        operation: "fill",
-        site: expect.stringMatching(/^site-\d+$/),
-        params: expect.objectContaining({
-          username: "[USERNAME]",
-          password: "[PASSWORD]",
-        }),
-      }),
-    )
-    await page.getByRole("button", { name: "Copy log", exact: true }).click()
-    const lines = await page.locator("body").getAttribute("data-report")
-    expect(lines).toContain("[background/page] fill")
-    const file = page.waitForEvent("download")
-    await page
-      .getByRole("button", { name: "Download log", exact: true })
-      .click()
-    const log = await file
-    expect(log.suggestedFilename()).toMatch(/^keyward-[0-9.TZ-]+\.log$/)
-    expect(await readFile(await log.path(), "utf8")).toBe(lines)
-    await page.getByRole("button", { name: "Preview report" }).click()
-    const json = page.waitForEvent("download")
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Download JSON" })
-      .click()
-    const attachment = await json
-    expect(attachment.suggestedFilename()).toMatch(/^keyward-[0-9.TZ-]+\.json$/)
-    expect(await readFile(await attachment.path(), "utf8")).toBe(report)
-    for (const copy of [report, lines]) {
-      expect(copy).toContain("[USERNAME]")
-      expect(copy).toContain("[PASSWORD]")
-      expect(copy).toContain("content.closeMenu")
-      expect(copy).not.toMatch(uuid)
-      for (const value of [host, username, password])
-        expect(copy).not.toContain(value)
-    }
-  },
-)
+    }),
+  )
+  await page.getByRole("button", { name: "Copy log", exact: true }).click()
+  const lines = await page.locator("body").getAttribute("data-report")
+  expect(lines).toContain("[background/page] fill")
+  const file = page.waitForEvent("download")
+  await page.getByRole("button", { name: "Download log", exact: true }).click()
+  const log = await file
+  expect(log.suggestedFilename()).toMatch(/^keyward-[0-9.TZ-]+\.log$/)
+  expect(await readFile(await log.path(), "utf8")).toBe(lines)
+  await page.getByRole("button", { name: "Preview report" }).click()
+  const json = page.waitForEvent("download")
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Download JSON" })
+    .click()
+  const attachment = await json
+  expect(attachment.suggestedFilename()).toMatch(/^keyward-[0-9.TZ-]+\.json$/)
+  expect(await readFile(await attachment.path(), "utf8")).toBe(report)
+  for (const copy of [report, lines]) {
+    expect(copy).toContain("[USERNAME]")
+    expect(copy).toContain("[PASSWORD]")
+    expect(copy).toContain("content.closeMenu")
+    expect(copy).not.toMatch(uuid)
+    for (const value of [host, username, password])
+      expect(copy).not.toContain(value)
+  }
+})

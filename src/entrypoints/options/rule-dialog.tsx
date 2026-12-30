@@ -118,9 +118,7 @@ export function RuleDialog({
       description={t("options.sites.ruleDialog.description")}
       saving={saving}
       canSubmit={!invalid}
-      submitLabel={
-        saved ? t("options.sites.dialog.save") : t("options.sites.dialog.add")
-      }
+      submitLabel={t("options.sites.dialog.save")}
       onClose={onClose}
       onSubmit={submit}
     >

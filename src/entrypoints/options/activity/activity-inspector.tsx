@@ -13,11 +13,11 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { LogEntry } from "@/lib/diagnostics"
 import { cn } from "@/lib/utils"
+import { FieldHelp } from "../field-help"
+import { JsonCode } from "../json-code"
 import { ActivityCompare } from "./activity-compare"
 import { activityFieldHelp, activityLabels } from "./activity-labels"
 import { activityTime, logLevel } from "./activity-lines"
-import { FieldHelp } from "./field-help"
-import { JsonCode } from "./request-json"
 
 function definedFields(values: Record<string, unknown>) {
   return Object.entries(values).filter(([, value]) => value !== undefined)
@@ -218,8 +218,10 @@ export function ActivityInspector({
             event.key === "Escape" &&
             !event.defaultPrevented &&
             !event.currentTarget.querySelector('[aria-expanded="true"]')
-          )
+          ) {
+            event.preventDefault()
             toggle()
+          }
         }}
       >
         <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-1 border-y bg-card px-3 py-1.5">

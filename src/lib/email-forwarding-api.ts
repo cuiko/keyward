@@ -54,8 +54,8 @@ async function requestJson(
 ): Promise<Record<string, unknown>> {
   // A timed-out creation may already have succeeded. Never retry automatically.
   const signal = AbortSignal.timeout(15_000)
-  const span = __KEYWARD_DEBUG__
-    ? diagnostics?.begin({
+  const span = diagnostics.enabled
+    ? diagnostics.begin({
         channel: "http",
         source: "aliases",
         operation:

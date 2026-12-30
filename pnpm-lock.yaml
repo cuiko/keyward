@@ -44,6 +44,9 @@ importers:
       diceware-wordlist-en-eff:
         specifier: 1.0.1
         version: 1.0.1
+      highlight.js:
+        specifier: ^11.13.0
+        version: 11.13.0
       idb-keyval:
         specifier: 6.3.0
         version: 6.3.0
@@ -105,9 +108,6 @@ importers:
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
-      highlight.js:
-        specifier: ^11.13.0
-        version: 11.13.0
       playwright-core:
         specifier: ^1.65.1
         version: 1.65.1

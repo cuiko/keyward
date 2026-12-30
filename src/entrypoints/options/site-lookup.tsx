@@ -46,7 +46,7 @@ import {
 import { useSitePreview } from "./use-site-preview"
 
 const ROW =
-  "grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-3 px-5 py-2 text-sm"
+  "grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-3 py-3 text-sm @max-[500px]/settings:grid-cols-2 @max-[500px]/settings:gap-y-1 @max-[500px]/settings:[&>:last-child]:col-span-2"
 const DIVIDED = "border-t first:border-t-0"
 
 function PreferPattern({
@@ -112,13 +112,13 @@ function LookupRow({
       type="button"
       onClick={() => onOpenSource(origin)}
       aria-label={sourceName(origin)}
-      className="min-w-0 text-left text-muted-foreground underline-offset-4 [overflow-wrap:anywhere] hover:text-foreground hover:underline"
+      className="min-w-0 text-left text-[13px] leading-5 text-muted-foreground underline-offset-4 [overflow-wrap:anywhere] hover:text-brand-ink hover:underline"
       title={sourceName(origin)}
     >
       <BreakAfterDots
         text={
-          origin.rule && origin.site.site === host
-            ? origin.rule.name
+          origin.site.site === host
+            ? (origin.rule?.name ?? t("options.sites.direct"))
             : sourceName(origin)
         }
       />
@@ -148,7 +148,10 @@ function LookupRow({
           <span className="text-muted-foreground">{name}</span>
         )}
         <span
-          className={cn("break-words", !source && !builtIn && "col-span-2")}
+          className={cn(
+            "break-words font-medium",
+            !source && !builtIn && "col-span-2",
+          )}
         >
           {value}
         </span>
@@ -162,10 +165,7 @@ function LookupRow({
       <CollapsibleContent>
         <fieldset
           aria-label={t("options.sites.lookup.overridden")}
-          className={cn(
-            ROW,
-            "items-start border-t bg-muted/40 text-muted-foreground",
-          )}
+          className={cn(ROW, "items-start border-t text-muted-foreground")}
         >
           <span>{t("options.sites.lookup.overridden")}</span>
           <div className="col-span-2 grid grid-cols-subgrid items-center gap-y-2">
@@ -416,34 +416,20 @@ function LookupResult({
   )
 
   return (
-    <div className="overflow-hidden rounded-lg border">
-      <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 bg-muted/30 px-5 py-2">
-        <span className="text-sm font-medium">
+    <div className="border-b">
+      <div className="flex min-h-15 items-center justify-between gap-3 py-3">
+        <h2 className="min-w-0 text-[17px] font-semibold tracking-tight">
           <BreakAfterDots text={host} />
-        </span>
-        {listed ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenSite(listed)}
-          >
-            {t("options.sites.edit")}
-          </Button>
-        ) : (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="-ml-[11px] h-auto min-h-7 max-w-full min-w-0 shrink py-1 text-left whitespace-normal"
-            onClick={() => onAddSite(host)}
-          >
-            <PlusIcon />
-            <span className="min-w-0">
-              <BreakAfterDots
-                text={t("options.sites.lookup.addSite", { host })}
-              />
-            </span>
-          </Button>
-        )}
+        </h2>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-description={host}
+          onClick={() => (listed ? onOpenSite(listed) : onAddSite(host))}
+        >
+          {!listed && <PlusIcon />}
+          {t(listed ? "options.sites.edit" : "options.sites.sites.add")}
+        </Button>
       </div>
       <SavedFields fields={fields} />
       <div>
@@ -465,7 +451,7 @@ function LookupResult({
             onOpenChange={onToggleGeneral}
             className={DIVIDED}
           >
-            <CollapsibleTrigger className="flex items-center gap-1.5 px-5 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:bg-muted/50 focus-visible:text-foreground">
+            <CollapsibleTrigger className="flex w-full items-center gap-1.5 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:bg-muted/50 focus-visible:text-foreground">
               <ChevronDownIcon
                 className={cn(
                   "size-3.5 transition-transform",

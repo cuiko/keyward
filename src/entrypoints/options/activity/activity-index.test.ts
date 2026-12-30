@@ -42,6 +42,16 @@ it("finds the same ordered family from any depth without including concurrent op
   expect(index.chain(3)).toBeUndefined()
 })
 
+it("inserts late outcomes at their original positions even before the previous oldest row", () => {
+  const early = { ...snapshot, entries: [lookup, match] }
+  const late = mergeActivity(early, {
+    ...snapshot,
+    oldestId: 1,
+    entries: [unrelated, root],
+  })
+  expect(late.entries).toEqual(snapshot.entries)
+})
+
 it("merges completions, evictions and appends, and accepts a full clear or fresh connection", () => {
   const done = { ...match, status: "ok" as const }
   const newest = { ...root, id: 5 }

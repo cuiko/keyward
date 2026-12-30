@@ -897,7 +897,6 @@ it("offers vault-specific actions on this site and search results, preserving th
       "Rules for this site",
       "Open in a window",
       "Open Passwords App",
-      "Settings",
     ])
     if (process.env.KEYWARD_UI_SHOTS_DIR)
       await popup.screenshot({
@@ -1121,15 +1120,12 @@ it("distinguishes locked vaults with the same email and keeps the menu focused o
       expect(
         await popup.getByRole("button", { name: "添加条目" }).count(),
       ).toBe(0)
-      await trigger.click()
-      await popup.getByRole("menuitem", { name: "设置" }).hover()
-      expect(await popup.getByRole("menuitem").allTextContents()).toEqual([
-        "在独立窗口打开",
-        "设置",
-      ])
-      await shot("locked-menu")
-      await popup.keyboard.press("Escape")
-      await popup.getByRole("menu").waitFor({ state: "hidden" })
+      await popup.getByRole("button", { name: "设置", exact: true }).waitFor()
+      await popup
+        .getByRole("button", { name: "在独立窗口打开", exact: true })
+        .hover()
+      expect(await trigger.count()).toBe(0)
+      await shot("locked-actions")
       await popup.mouse.move(0, 0)
       await shot("choose-vault")
       await popup.close()

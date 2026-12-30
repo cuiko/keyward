@@ -67,6 +67,30 @@ it("keeps a newer password profile when the initial read finishes late", async (
   expect(result.current).toEqual({ ...defaultGeneratorOptions, length: 31 })
 })
 
+it("hides the edge button option when toolbar panels work but opening from a page is unsupported", async () => {
+  await updateSettings({ takeOverSaving: false })
+  vi.spyOn(fakeBrowser.sidePanel, "getPanelBehavior").mockImplementation(
+    async () => ({ openPanelOnActionClick: true }),
+  )
+  const original = browser.sidePanel.open
+  Object.defineProperty(browser.sidePanel, "open", {
+    value: undefined,
+    configurable: true,
+  })
+  onTestFinished(() => {
+    Object.defineProperty(browser.sidePanel, "open", {
+      value: original,
+      configurable: true,
+      writable: true,
+    })
+  })
+  render(<GeneralPage />)
+  await screen.findByRole("button", { name: "Side panel", pressed: true })
+  expect(
+    screen.queryByRole("switch", { name: /side panel button/i }),
+  ).toBeNull()
+})
+
 it.each(["missing", "partial", "rejected"])(
   "omits the side panel choice when browser support is %s",
   async (support) => {

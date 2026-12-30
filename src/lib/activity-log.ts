@@ -1,6 +1,12 @@
-import type { Activity, ActivityStats, Diagnostics } from "./diagnostics"
+import type {
+  Activity,
+  ActivityStats,
+  Diagnostics,
+  LogEntry,
+} from "./diagnostics"
 
-export type LogLevel = "DEBUG" | "INFO" | "WARN" | "ERROR"
+export const LOG_LEVELS = ["DEBUG", "INFO", "WARN", "ERROR"] as const
+export type LogLevel = (typeof LOG_LEVELS)[number]
 
 /** Messages are written at the decision point. Dynamic values go through the field policy. */
 export const LOG_MESSAGES = {
@@ -60,6 +66,7 @@ export class ActivityLogger {
   }
 
   private write(level: LogLevel, operation: LogMessage, context?: Context) {
+    if (!this.journal.enabled) return
     this.journal.event({
       level,
       operation,
@@ -70,4 +77,25 @@ export class ActivityLogger {
       params: context?.fields,
     })
   }
+}
+
+export function logLevel(entry: LogEntry): LogLevel {
+  if (entry.level) return entry.level
+  const { result, status } = entry
+  if (status === "error" || result?.failed || result?.hasError) return "ERROR"
+  if (
+    result?.codeLookupFailed ||
+    result?.invalidEntries ||
+    result?.portCollisions ||
+    result?.unreadable ||
+    result?.cachedUnreadable ||
+    (result?.skippedHosts && result.hosts === 0) ||
+    (result?.portMismatches && result.matches === 0) ||
+    result?.phase === "unavailable" ||
+    (entry.operation === "vault.match" && result?.queried === 0)
+  )
+    return "WARN"
+  if (status === "pending" || entry.params?.passive || entry.params?.statusOnly)
+    return "DEBUG"
+  return "INFO"
 }

@@ -20,9 +20,7 @@ const LIST_OPTIONS = { timeoutMs: 15_000 }
 const READ_OPTIONS = { timeoutMs: null, newestOnly: true }
 
 function listingOptions(parentId?: number) {
-  return __KEYWARD_DEBUG__ && parentId !== undefined
-    ? { ...LIST_OPTIONS, parentId }
-    : LIST_OPTIONS
+  return parentId !== undefined ? { ...LIST_OPTIONS, parentId } : LIST_OPTIONS
 }
 
 type LaunchFields =

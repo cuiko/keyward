@@ -1,32 +1,9 @@
-import {
-  LOG_MESSAGES,
-  type LogLevel,
-  type LogMessage,
-} from "@/lib/activity-log"
+import { LOG_MESSAGES, type LogMessage, logLevel } from "@/lib/activity-log"
 import type { ActivityStats, LogEntry } from "@/lib/diagnostics"
 import type { Language } from "@/lib/i18n/language"
 import { QueryStatus } from "@/lib/providers/apple/protocol"
 
-export function logLevel(entry: LogEntry): LogLevel {
-  if (entry.level) return entry.level
-  const { result, status } = entry
-  if (status === "error" || result?.failed || result?.hasError) return "ERROR"
-  if (
-    result?.codeLookupFailed ||
-    result?.invalidEntries ||
-    result?.portCollisions ||
-    result?.unreadable ||
-    result?.cachedUnreadable ||
-    (result?.skippedHosts && result.hosts === 0) ||
-    (result?.portMismatches && result.matches === 0) ||
-    result?.phase === "unavailable" ||
-    (entry.operation === "vault.match" && result?.queried === 0)
-  )
-    return "WARN"
-  if (status === "pending" || entry.params?.passive || entry.params?.statusOnly)
-    return "DEBUG"
-  return "INFO"
-}
+export { logLevel }
 
 /** Compact cross-reference. Keep the parent's own status separate from the child outcome. */
 export function findingLabel(entry: LogEntry, language: Language) {

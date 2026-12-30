@@ -20,8 +20,9 @@ function Workspace({ protocol }: { protocol: Protocol }) {
       logTitle.current?.scrollIntoView({ block: "start" })
     })
   }
+  // In two columns the workspace takes the remaining height, independent of either pane's content.
   return (
-    <div className="grid min-w-0 gap-4 @min-[54rem]/page:grid-cols-[minmax(0,1.05fr)_minmax(22rem,0.95fr)]">
+    <div className="grid min-w-0 content-start border-t @min-[54rem]/page:min-h-48 @min-[54rem]/page:flex-1 @min-[54rem]/page:grid-cols-[minmax(0,1.05fr)_minmax(22rem,0.95fr)] @min-[54rem]/page:[contain:size]">
       <Editor editor={editor} {...protocol} onShowLog={showLog} />
       <History
         {...protocol}
@@ -37,11 +38,9 @@ function Workspace({ protocol }: { protocol: Protocol }) {
 export default function DebugProtocolPage() {
   const protocol = useProtocol()
   return (
-    <div className="@container/page flex min-w-0 flex-col gap-5">
-      <div className="flex flex-col gap-3 @min-[54rem]/page:flex-row @min-[54rem]/page:items-center @min-[54rem]/page:justify-between">
-        <div className="shrink-0">
-          <PageHeader title={debugTitle()} />
-        </div>
+    <div className="@container/page flex min-w-0 flex-1 flex-col">
+      <div className="flex flex-col gap-2 px-3 py-2 @min-[54rem]/page:flex-row @min-[54rem]/page:items-center @min-[54rem]/page:justify-between">
+        <PageHeader title={debugTitle()} />
         <Connection {...protocol} />
       </div>
       <Workspace key={protocol.editorKey} protocol={protocol} />
